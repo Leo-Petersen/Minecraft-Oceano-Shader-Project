@@ -261,8 +261,6 @@ void main() {
 	if (!isSky(texcoord, Depth)) {
 		reflectedskyBoxCol = atmSky(colortex15, vec2(viewWidth, viewHeight), reflWorldDir, atmSunTrue);
 		reflectedskyBoxCol = atmSkyFinish(reflectedskyBoxCol, reflWorldDir, atmSunTrue, atmMoonDir);
-		reflectedskyBoxCol = atmSunsetTint(reflectedskyBoxCol, reflWorldDir, atmSunDir,
-		                                   (1.0 - rainStrength) * (1.0 - rainStrength));
 		reflectedskyBoxCol += lightningSky(reflWorldDir);
 	}
 	#endif
@@ -387,10 +385,6 @@ void main() {
 					reflBorderFog = 0.0;
 				}
 				vec3 reflFogSky = skyBoxCol * (1.0 - effects * 0.95);
-				#ifdef atmosphereFog
-					float reflFogC = 1.0 - rainStrength;
-					reflFogSky = atmSunsetTint(reflFogSky, reflWorldDir, atmSunDir, reflFogC * reflFogC);
-				#endif
 				reflectionCol = mix(reflectionCol, reflFogSky, reflBorderFog);
 				#endif
 			#endif
@@ -434,10 +428,6 @@ void main() {
 			#ifdef BorderFog
 				#ifndef DISTANT_HORIZONS
 				vec3 glassFogSky = skyBoxCol * (1.0 - effects * 0.95);
-				#ifdef atmosphereFog
-					float glassFogC = 1.0 - rainStrength;
-					glassFogSky = atmSunsetTint(glassFogSky, reflWorldDir, atmSunDir, glassFogC * glassFogC);
-				#endif
 				reflectionCol = mix(reflectionCol, glassFogSky, borderFog);
 				#endif
 			#endif
@@ -809,11 +799,6 @@ void main() {
                                            apFogColor, timeFix);
                 color.rgb = mix(color.rgb, fogged, dayF);
 			}
-
-			if (isSky(texcoord, Depth)) {
-				float c = 1.0 - rainStrength;
-                color.rgb = atmSunsetTint(color.rgb, rd, atmSunDir, c * c);
-			}
 		}
 	#endif
 	//// Lightning ////
@@ -836,11 +821,6 @@ void main() {
 		#ifndef DISTANT_HORIZONS
 		if (!isSky(texcoord, Depth) && isEyeInWater < 0.9) {
 			vec3 fogSky = skyBoxCol * (1.0 - effects * 0.95);
-			#ifdef atmosphereFog
-				vec3 fogRd = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
-				float fogC = 1.0 - rainStrength;
-				fogSky = atmSunsetTint(fogSky, fogRd, atmSunDir, fogC * fogC);
-			#endif
 			color.rgb = mix(color.rgb, fogSky, borderFog);
 		}
 		#endif

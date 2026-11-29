@@ -150,7 +150,7 @@ void main() {
 		vec3 undergroundAmbient = vec3(0.025, 0.028, 0.035) * (1.0 - undergroundBlend) * 5.0;
 		vec3 ambient = (flatAmbient * 0.25 + undergroundAmbient) * pomAO;
 		
-		float lightStrength = lightStr * 4.0 * transparencyFactor * transitionFade;
+		float lightStrength = lightStr * 4.0 * transparencyFactor * lightSwapFade * lowSunDirect;
 		vec3 sunLight = sunlightCol * diffuse * processedSkyLight * lightStrength * (1.0 - rainStrength * 0.65) * pomShadow;
 		
 		vec3 torchLight = getTorchLighting(processedTorchLight, albedo);

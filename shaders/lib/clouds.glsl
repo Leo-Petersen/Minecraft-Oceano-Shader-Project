@@ -95,7 +95,7 @@ ivec2 vcCheckerOffset(int i) { return vcCheckerTable[i]; }
 // normal height, so they aren't clipped!!
 #define cloudTop (cloudCumulusTop + (cloudCumulusTop - cloudBottom) * cloudHeightVar)
 
-#define cloudSelfshadow 0.5
+#define cloudSelfshadow 0.7
 
 // Noise config //
 #define cloudNoiseRes 2048.0
@@ -303,11 +303,21 @@ float vcDensityShadowFast(vec3 wpos, float coverage) {
 // Lighting //
 float vcPhaseG(float x, float g) {
 	float gg = g * g;
-	return (gg * -0.25 / PI + 0.25 / PI) * pow(-2.0 * (g * x) + (gg + 1.0), -1.5);
+	float r = inversesqrt(-2.0 * (g * x) + (gg + 1.0));
+	return (gg * -0.25 / PI + 0.25 / PI) * (r * r * r);
 }
+// Approximate Mie phase for cloud droplets (Jendersie & d'Eon 2023, droplet diameter 20 um)
+float vcPhaseMie(float c) {
+    const float gHG = 0.9946, gD = 0.5938, aD = 27.11, wD = 0.4982;
+    float hgPart = vcPhaseG(c, gHG);
+    float drPart = vcPhaseG(c, gD) * (1.0 + aD * c * c) / (1.0 + aD * (1.0 + 2.0 * gD * gD) / 3.0);
+    float mie    = min(mix(hgPart, drPart, wD), 4.0);
+    return mix(mie, vcPhaseG(c, -0.4), cloudBackScatter);
+}
+
 float vcPhase(float c) {
     float g = 0.8;
-    return mix(vcPhaseG(c, g), vcPhaseG(c, -g * 0.5), 0.35);
+    return mix(vcPhaseG(c, g), vcPhaseG(c, -g * 0.5), cloudBackScatter);
 }
 
 // Depth toward the sun through the eroded density
@@ -360,12 +370,19 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	if (horizon <= 0.001) return vec4(backScatter, backTrans);
 
 	float cosT  = dot(worldDir, sunDir);
+	#ifdef cloudPhysicalScattering
+	float phase = mix(vcPhaseMie(cosT), cloudIso, rainStrength * 0.9);
+	#else
 	float phase = mix(vcPhase(cosT), cloudIso, rainStrength * 0.9);
+	#endif
 
-	vec3 sunColor = (atmSunHue * atmDN * transitionFade + atmMoonLight * atmMoon * 0.4)
-	          		* cloudSunBrightness * transitionFade * (1.0 - rainStrength * 0.97);
+	float cloudSwapFade = smoothstep(0.005, 0.03, abs(sunElevation));
+	float cloudSunUp    = smoothstep(0.005, 0.03, sunElevation);
+	vec3 sunColor = (atmSunHue * atmDN * cloudSunUp + atmMoonLight * atmMoon * 0.4)
+	          		* cloudSunBrightness * cloudSwapFade * (1.0 - rainStrength * 0.97);
 
-	vec3 skyAmb  = atmSkyAmbient(colortex15, res, sunDirTrue);
+	float cloudTwGain = atmTwilightGain(sunDirTrue.y);
+	vec3 skyAmb  = atmSkyAmbient(colortex15, res, sunDirTrue) * cloudTwGain;
 	float skyLum = max(dot(skyAmb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
 	float lowSun = 1.0 - smoothstep(0.0, 0.40, sunDirTrue.y);
 
@@ -379,16 +396,11 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	float goldenHour = smoothstep(duskOnset, duskPeak, sunDirTrue.y)
 	                 * smoothstep(duskEnd,   duskPeak, sunDirTrue.y);
 
-	vec3 ambBase = skyAmb;
+	vec3 ambTop = skyAmb * mix(0.85, cloudAmbient * (1.0 - 0.6 * goldenHour), cloudSunUp)
+	            + sunHue * skyLum * cloudAmbient * (2.6 * goldenHour * cloudSunUp);
 
-	float duskAmt = goldenHour;
-	vec3  warmLit = sunHue * skyLum;
-
-	vec3 ambTop = ambBase * cloudAmbient * 1.35 * (1.0 - 0.6 * duskAmt);
-	     ambTop += warmLit * cloudAmbient * (2.6 * duskAmt);
-
-	vec3 ambBot = ambBase * cloudAmbient * mix(0.55, 0.85, lowSun);
-	    // ambBot += warmLit * (0.8 * duskAmt);
+	vec3 ambBot = skyAmb * mix(0.60, cloudAmbient * mix(0.55, 0.85, lowSun), cloudSunUp);
+	    // ambBot += sunHue * skyLum * (0.8 * goldenHour);
 
 	vec3 nightAmb = atmMoonSky(vec3(0.0, 1.0, 0.0), -sunDirTrue) * atmMoon;
 		 ambTop += nightAmb;
@@ -404,9 +416,8 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
     ambBot *= 1.0 - 0.55 * atmStorm;
     ambTop *= 1.0 - 0.45 * atmStorm;
 
-    float vcTransDim = mix(cloudTransitionDim, 1.0, transitionFade);
-    ambBot *= vcTransDim;
-    ambTop *= vcTransDim;
+    float vcTransDim = mix(cloudTransitionDim, 1.0, cloudSwapFade);
+    // applied to direct light only: ambient is sky light, it has nothing to hide at the switch
 
 	// Adaptive stepping
 	float fine   = clamp(190.0 / float(steps), 5.0, cloudMaxStep);
@@ -418,13 +429,20 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	float distSum = 0.0;
 	float distWeight = 0.0;
 
+	#ifdef cloudPhysicalScattering
+	// Multiple scattering octaves (Wrenninge 2013)
+	float msK  = cloudMs * 1.875;
+	float rIso = rainStrength * 0.9;
+	float ms1  = 0.500 * msK * mix(vcPhaseG(cosT, 0.40), cloudIso, rIso);
+	float ms2  = 0.250 * msK * mix(vcPhaseG(cosT, 0.20), cloudIso, rIso);
+	float ms3  = 0.125 * msK * mix(vcPhaseG(cosT, 0.10), cloudIso, rIso);
+	#else
 	float phMid      = mix(phase, cloudIso, 0.5);
+	#endif
 	float vh         = cosT * 0.5 + 0.5;	// is 0 away from sun, 1 is toward it
 	float powderMix  = 0.8 * vh * vh;
 	float powderStr  = cloudPowder * (1.0 - rainStrength);
-	float msW1       = 0.80 * cloudMs;
-	float msW2       = 0.45 * cloudMs;
-	vec3  directBase = sunColor * (2.4 + 2.2 * goldenHour);
+	vec3  directBase = sunColor * 2.4 * vcTransDim;
 	float densMul    = cloudDensity * (1.0 + rainStrength * 1.1);
 
 	for (int i = 0; i < cloudStepsCeil; i++) {
@@ -463,9 +481,21 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 		            : vcLightMarch(pos, sunDir, vcCoverageOut);
 
 		// Multiple scattering
+		#ifdef cloudPhysicalScattering
+		float e3 = exp(-odSun * 0.125);
+		float e2 = e3 * e3;
+		float e1 = e2 * e2;
+		float scatterSun = (e1 * e1) * phase
+		                 + e1 * ms1
+		                 + e2 * ms2
+		                 + e3 * ms3;
+		#else
+		float msW1       = 0.80 * cloudMs;
+		float msW2       = 0.45 * cloudMs;
 		float scatterSun = exp(-odSun)          * phase
 		                 + exp(-odSun * 0.40) * phMid   * msW1
 		                 + exp(-odSun * 0.08) * cloudIso * msW2;
+		#endif
 
 		// Powder
         float powder = density / (density + 0.15);
@@ -497,9 +527,9 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	vec3 cloudColor = scatter / cloudAlpha;
 
 	float distFade = smoothstep(3000.0, 13000.0, entryT + coveredDist);
-	vec3 farCol = mix(atmSky(colortex15, res, worldDir, sunDirTrue), atmosOvercastTint * atmOvercastLum(sunElevY) * 0.333 * (1.0 - 0.5 * atmStorm), rainStrength) * vcTransDim;
+	vec3 farCol = mix(atmSky(colortex15, res, worldDir, sunDirTrue) * cloudTwGain, atmosOvercastTint * atmOvercastLum(sunElevY) * 0.333 * (1.0 - 0.5 * atmStorm), rainStrength);
     cloudColor = mix(cloudColor, farCol, distFade * 0.85);
-	cloudAlpha *= horizon * (1.0 - distFade * 0.75) * max(transitionFade, 0.85);
+	cloudAlpha *= horizon * (1.0 - distFade * 0.75);
 
 	float cumT = 1.0 - cloudAlpha;
 	vec3  cumS = cloudColor * cloudAlpha;

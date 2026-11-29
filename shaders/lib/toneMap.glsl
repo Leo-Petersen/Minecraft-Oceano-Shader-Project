@@ -47,6 +47,29 @@ vec3 ACES(vec3 color) {
   return clamp((color * (a * color + b)) / (color * (c * color + d) + e), 0.0, 1.0);
 }
 
+// Chroma-preserving ACES // 
+// Normal per-channel ACES drains saturation from bright colours
+// This keeps ACES brightness response but also keeps part of each pixel's real scene chroma
+vec3 ACESChroma(vec3 x, float strength) {
+    const vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+    vec3  c  = ACES(x);
+    float L  = dot(x, lw);
+    float Lm = dot(c, lw);
+    vec3  hp = max(x * (Lm / max(L, 1e-6)), vec3(0.0));
+    float m  = max(hp.r, max(hp.g, hp.b));
+    if (m > 1.0) hp = Lm + (hp - Lm) * clamp((1.0 - Lm) / max(m - Lm, 1e-6), 0.0, 1.0);
+    return mix(c, hp, strength);
+}
+
+// Highlight roll-off //
+vec3 acesHighlightRolloff(vec3 mapped) {
+    float mx  = max(mapped.r, max(mapped.g, mapped.b));
+    float mn  = min(mapped.r, min(mapped.g, mapped.b));
+    float mid = mapped.r + mapped.g + mapped.b - mx - mn;
+    float k   = smoothstep(0.90, 0.99, mx) * smoothstep(0.60, 0.90, mid) * (1.0 - mn / max(mx, 1e-5));
+    return mix(mapped, vec3(mx), k);
+}
+
 //http://filmicworlds.com/blog/filmic-tonemapping-operators/
 //Similiar look to ACES while still preserving highlights
 //Abandoned due to destroying clarity in hue/color changes

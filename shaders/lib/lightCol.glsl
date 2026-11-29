@@ -69,7 +69,6 @@ vec3 shadowDistColor    = vec3(0.18, 0.08, 0.06);
 vec3 atmoColor          = vec3(0.28, 0.11, 0.07);
 vec3 fogCol             = vec3(0.22, 0.06, 0.04);
 vec3 fogColor           = vec3(0.22, 0.06, 0.04);
-vec3 cloudFogCol        = vec3(0.24, 0.09, 0.06);
 float waterDayLight     = 1.0;
 
 #elif defined END
@@ -82,7 +81,6 @@ vec3 shadowDistColor    = vec3(0.10, 0.09, 0.18);
 vec3 atmoColor          = vec3(0.14, 0.10, 0.22);
 vec3 fogCol             = vec3(0.06, 0.045, 0.11);
 vec3 fogColor           = vec3(0.06, 0.045, 0.11);         // dark void purple
-vec3 cloudFogCol        = vec3(0.08, 0.06, 0.14);
 float waterDayLight     = 1.0;
 
 #else
@@ -104,7 +102,7 @@ vec3 atmSunHueAdapt = mix(atmSunHue, vec3(1.0), sunChroma * sunAdapt);
 vec3 atmDayLight = atmSunHueAdapt * atmSunDayLevel;
 
 float atmMoonLum = mix(0.42, 1.0, smoothstep(-0.08, -0.22, atmSunTrue.y));
-vec3 atmMoonLight = vec3(40, 70, 115)/255 * atmMoonLum;
+vec3 atmMoonLight = vec3(40, 70, 115)/255 * atmMoonLum * 0.8;
 
 vec3 sunlightClear = atmDayLight * atmDN + atmMoonLight * atmMoon;
 vec3 sunlightCol = mix(sunlightClear, rainAmbient, rainT);
@@ -130,14 +128,6 @@ vec3 fogNight = vec3(55, 80, 130)/255;
 vec3 fogWarm  = vec3(250, 160, 120)/255;
 vec3 fogBase  = mix(mix(fogNight, fogDay, atmDN), fogWarm, atmGlow);
 vec3 fogCol = mix(atmTint(fogBase, atmAmbHue, 0.85 * atmDN), rainAmbient * 1.15, rainT);
-
-//// Cloud Fog Colour ////
-vec3 cloudDay   = vec3(249, 249, 254)/255 * 0.95;
-vec3 cloudNight = vec3(40, 50, 100)/255 * 0.75;
-vec3 cloudWarm  = vec3(255, 160, 100)/255 * 0.95;
-vec3 cloudBase  = mix(mix(cloudNight, cloudDay, atmDN), cloudWarm, atmGlow);
-vec3 cloudFogCol = atmTint(mix(cloudBase, rainAmbient * 1.20, rainT), atmAmbHue, 0.6 * atmDN);
-
 vec3 fogColor = fogCol * (1.0 - atmNight * 0.6);
 
 //// Atmosphere Color ////
@@ -183,7 +173,7 @@ vec3 waterSceneLight(float sunCos) {
     return vec3(waterDayLight);
 #else
     float shadowFactorTime = 0.75 * time[0] + time[1] + time[2] + time[3] + 0.75 * time[4] + 0.25 * time[5];
-    vec3 now = waterLandLight(sunlightCol, shadowCol, max(sunCos, 0.0), transitionFade, max(0.14, rainDirect),
+    vec3 now = waterLandLight(sunlightCol, shadowCol, max(sunCos, 0.0), lightSwapFade, max(0.14, rainDirect),
                               time[5], smoothstep(-0.08, 0.0, sunElevation), shadowFactorTime,
                               atmNight, rainStrength, rainScatter, BounceLightStr, ambientStr, lightStr);
     const vec3 noon = vec3(1.2048293, 1.2212815, 1.2851918);

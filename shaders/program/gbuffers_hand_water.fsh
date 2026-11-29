@@ -120,7 +120,7 @@ void main() {
 		vec3 ambient = (flatAmbient * 0.25 + undergroundAmbient);
 		
 		// Sun contribution
-		float lightStrength = lightStr * 4.0 * transparencyFactor * transitionFade;
+		float lightStrength = lightStr * 4.0 * transparencyFactor * lightSwapFade * lowSunDirect;
 		vec3 sunLight = sunlightCol * diffuse * processedSkyLight * lightStrength * (1.0 - rainStrength * 0.65);
 		
 		// Torch contribution

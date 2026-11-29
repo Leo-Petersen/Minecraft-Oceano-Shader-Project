@@ -397,7 +397,7 @@ void main() {
             dhSh = GetDHShadow(viewPos.xyz, normalize(shadowLightPosition), IGN);
             dhSh *= fakeCloudShadow(worldPos, clouddistFactor);
         }
-        ShadowAccum = mix(vec3(0.0), sunlightCol*Diffuse*transitionFade*4*mix(1.0, 0.85, distFactor), dhSh);
+        ShadowAccum = mix(vec3(0.0), sunlightCol*Diffuse*lightSwapFade*lowSunDirect*4*mix(1.0, 0.85, distFactor), dhSh);
     } else
     #endif
     {
@@ -448,8 +448,8 @@ void main() {
                 dhSh = GetDHShadow(viewPos.xyz, normalize(shadowLightPosition), IGN);
                 dhSh *= fakeCloudShadow(worldPos, clouddistFactor);
             }
-            //vec3 dhShadowVal = mix(shadowDistColor, sunlightCol * Diffuse * transitionFade * 5.0, dhSh);
-            vec3 dhShadowVal = mix(vec3(0.0), sunlightCol * Diffuse * transitionFade * 5.0, dhSh);
+            //vec3 dhShadowVal = mix(shadowDistColor, sunlightCol * Diffuse * lightSwapFade * 5.0, dhSh);
+            vec3 dhShadowVal = mix(vec3(0.0), sunlightCol * Diffuse * lightSwapFade * lowSunDirect * 5.0, dhSh);
             // Blend from map shadow to DH trace
             ShadowAccum = mix(dhShadowVal, ShadowAccum, shadowCoverage);
         } else {
@@ -469,7 +469,7 @@ void main() {
     #endif
 
     float shadowLum = dot(ShadowAccum, vec3(0.2126, 0.7152, 0.0722));
-    vec3 invShadowAccum = clamp(-ShadowAccum * Diffuse + vec3(0.4), vec3(0.0), vec3(1.0));
+    vec3 invShadowAccum = clamp(-ShadowAccum * Diffuse * lowSunDirect + vec3(0.4), vec3(0.0), vec3(1.0));
 
 
     //// Process Flux / Bounce Light ////
@@ -537,9 +537,9 @@ void main() {
     #ifdef shadowMap 
         vec3 ambientCol = bounceLight;
         #if defined END
-            float lightStrength = lightStr * 8 * (1.0 - darknessFactor * 0.9) * transitionFade * pow(ao, 0.2);
+            float lightStrength = lightStr * 8 * (1.0 - darknessFactor * 0.9) * lightSwapFade * lowSunDirect * pow(ao, 0.2);
         #else
-            float lightStrength = lightStr * 11 * (1.0 - darknessFactor * 0.9) * transitionFade * pow(ao, 0.2);
+            float lightStrength = lightStr * 11 * (1.0 - darknessFactor * 0.9) * lightSwapFade * lowSunDirect * pow(ao, 0.2);
         #endif
 
         // Material flags
@@ -547,22 +547,25 @@ void main() {
 
         if (isGrass == 1) Diffuse = mix(Diffuse, 0.3, distFactor);
 
-        // a single infinite term turns 0 * inf into NaN, which renders black, SSS and specular are skipped instead. (fixes flashing black artifacts at sun/moon transition)
+        // originally an infinite term turned 0 * inf into NaN, which rendered black, so now SSS and specular are skipped instead. (fixes flashing black artifacts at sun/moon transition)
         bool directLit = lightStrength > 0.0;
-        vec3 directBeam = directLit ? sunlightCol * Diffuse * ShadowAccum * lightMap.t * lightStrength * max(0.14, rainDirect) : vec3(0.0);
+        float beamHueFix  = sunElevation > 0.0 ? 1.0 - smoothstep(0.10, 0.25, sunElevation) : 0.0;
+        vec3  beamTint    = mix(sunlightCol, vec3(dot(sunlightCol, vec3(0.2126, 0.7152, 0.0722))), beamHueFix);
+        vec3 directBeam = directLit ? beamTint * Diffuse * ShadowAccum * lightMap.t * lightStrength * max(0.14, rainDirect) : vec3(0.0);
              directBeam *= mix(1.0, 0.9, distFactor); // Reduce direct light on distant terrain to balance with fog and prevent harsh edges
 
         vec3 finalShadow = directBeam;
 
         // Bounce mask, restrict bounce light to shadowed areas
-        float bounceMask = 1.0 - smoothstep(0.0, 0.25, shadowLum * max(Diffuse, 0.0));
-        bounceMask *= bounceMask * transitionFade;
+        // faces the sun hasn't reached keep shade bounce
+        float bounceMask = 1.0 - smoothstep(0.0, 0.25, shadowLum * max(Diffuse, 0.0) * lowSunDirect);
+        bounceMask *= bounceMask * lightSwapFade;
 
         // Ambient components
         float ambientShadowFactor = mix(0.5, shadowFactor, undergroundBlend);
         vec3 flatAmbient   = pow(shadowCol, vec3(0.3)) * (1.0 - rainStrength * 0.2) * undergroundBlend;
         vec3 shadowAmbient = shadowCol * 3.0 * invShadowAccum * (1.0 - rainStrength * 0.7) * undergroundBlend;
-        vec3 baseAmbient   = mix(flatAmbient, shadowAmbient, transitionFade);
+        vec3 baseAmbient   = mix(flatAmbient, shadowAmbient, lightSwapFade);
         vec3 bounceAmbient = ambientStrength * ambientCol * ambientShadowFactor * bounceMask;
 
         // Sky/moon ambient
@@ -625,9 +628,9 @@ void main() {
         
         // PBR Specular
         vec3 specularBRDF = vec3(0.0);
-        if (directLit && rainDirect * transitionFade > 0.0) {
+        if (directLit && rainDirect * lightSwapFade > 0.0) {
             specularBRDF = cookTorranceGGXBRDF(color, specularMap, lightMap.t, sunlightCol);
-            specularBRDF *= ShadowAccum * lightMap.t * lightStrength * rainDirect * transitionFade;
+            specularBRDF *= ShadowAccum * lightMap.t * lightStrength * rainDirect * lightSwapFade;
         }
         //specularBRDF *= mix(1.0, 0.8, distFactor);
 
@@ -638,8 +641,8 @@ void main() {
         #ifdef materialReflections
         // same ambient at the shadowed level
         vec3 shadowAmbientOpen = shadowCol * 3.0 * 0.4 * (1.0 - rainStrength * 0.7) * undergroundBlend;
-        vec3 ambientOpenDelta  = (transitionFade * (shadowAmbientOpen - shadowAmbient)
-                               + ambientStrength * ambientCol * ambientShadowFactor * (transitionFade - bounceMask))
+        vec3 ambientOpenDelta  = (lightSwapFade * (shadowAmbientOpen - shadowAmbient)
+                               + ambientStrength * ambientCol * ambientShadowFactor * (lightSwapFade - bounceMask))
                                * 0.25 * pow(ao, 0.42) * textureAO;
         ambientOpenDelta = mix(ambientOpenDelta, ambientOpenDelta * distAmbient, distFactor * undergroundBlend);
         ambientOpenDelta *= 1.0 - rainScatter;
@@ -651,14 +654,14 @@ void main() {
 
         // Reflected water caustics, light bouncing off water onto surfaces
         #ifdef reflectedCaustics
-        if (directLit && rainDirect * transitionFade > 0.0)
+        if (directLit && rainDirect * lightSwapFade > 0.0)
         {
             vec3 sunDirWorld = normalize(mat3(gbufferModelViewInverse) * (shadowLightPosition * 0.01));
             vec3 reflCaust = reflectedWaterCaustics(
                 worldPos, worldNormal, sunDirWorld,
                 pow(lightMap.t, 0.5), iswater, shadowLum, causticTimeFactor
             );
-            reflCaust *= sunlightCol * transitionFade * rainDirect;
+            reflCaust *= sunlightCol * lightSwapFade * lowSunDirect * rainDirect;
             if (!directLit) reflCaust = vec3(0.0);
             diffuseLight += reflCaust;
             color.rgb += albedo * reflCaust * diffuseWeight;
@@ -738,7 +741,7 @@ void main() {
 
             // ground below the horizon
             vec3 groundRad = reflGroundAlbedo * (sunlightCol * sunlightCol * max(atmSunDir.y, 0.0) / PI
-                                                   * lightStr * 11.0 * transitionFade * max(0.14, rainDirect)
+                                                   * lightStr * 11.0 * lightSwapFade * lowSunDirect * max(0.14, rainDirect)
                                                    + skyAvg);
 
             vec3 envSmooth = mix(groundRad, skyR,   smoothstep(-0.08, 0.08, RWorld.y));

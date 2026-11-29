@@ -309,11 +309,27 @@ vec3 atmMoonSky(vec3 rd, vec3 moonDir) {
 
 #include "/lib/storm.glsl"
 
+// Twilight adaptation //
+const float atmSkyLogTab[11] = float[11](-7.710, -4.821, -2.845, -1.531, -0.871, -0.520, -0.316, -0.183, -0.090, -0.016, 0.0);
+float atmTwilightGain(float sunY) {
+    if (sunY >= 0.28 || sunY <= -0.10 || rainStrength >= 1.0) return 1.0;
+    float x = clamp((sunY + 0.12) / 0.04, 0.0, 10.0);
+    float logRel = 0.0;
+    for (int i = 0; i < 11; i++) logRel += atmSkyLogTab[i] * max(1.0 - abs(x - float(i)), 0.0);
+    float g = clamp(exp(-logRel * skyTwilightAdapt), 1.0, skyTwilightMax);
+    g = mix(g, 1.0, smoothstep(0.02, -0.10, sunY));
+    g = 1.0 + (g - 1.0) * (1.0 - 0.75 * smoothstep(0.0, 0.10, sunY));
+    return mix(g, 1.0, rainStrength);
+}
+
 vec3 atmSkyFinish(vec3 sky, vec3 rd, vec3 sunDir, vec3 moonDir) {
+    float twGain = atmTwilightGain(sunDir.y);
+    if (twGain > 1.0) {
+        float twLum  = dot(sky, vec3(0.2126, 0.7152, 0.0722));
+        sky *= 1.0 + (twGain - 1.0) / (1.0 + twLum);
+    }
     float night = smoothstep(0.02, -0.10, sunDir.y);
     sky += atmMoonSky(rd, moonDir) * night * (1.0 - rainStrength * 0.95);
-    float luma = dot(sky, vec3(0.2126, 0.7152, 0.0722));
-    sky = mix(sky, vec3(luma), vec3(1.0 - 1.32));
     // thunderstorms
     sky *= 1.0 - 0.40 * atmStorm;
     return sky;
@@ -351,26 +367,6 @@ vec3 atmSkyAmbient(sampler2D skyViewTex, vec2 res, vec3 sunDir) {
     acc += atmSky(skyViewTex, res, normalize(vec3( 0.0, 0.4,  0.6)), sunDir);
     atmWantBand = true;
     return acc * 0.25;
-}
-
-// Sunrise/sunset tint, WIP, coloring of the sky at these times needs work.
-#define atmosSunsetSkyTint 0.3   // strength on sky/clouds
-#define atmosSunsetSkyTop 1.0    // how far up the tint reaches
-#define atmosSunsetPastel 0.38    // 0 = saturated 1 = near white
-vec3 atmSunsetTint(vec3 col, vec3 rd, vec3 sunDir, float clearness) {
-    float sunsetT = smoothstep(0.35, 0.05, sunDir.y) * smoothstep(-0.13, -0.01, sunDir.y);
-    if (sunsetT < 0.001) return col;
-    float towardSun = max(dot(normalize(vec3(rd.x, 0.0, rd.z)),
-                              normalize(vec3(sunDir.x, 0.0, sunDir.z))), 0.0);
-    vec3 roseCol   = mix(vec3(1.70, 1.12, 0.62), vec3(1.0), atmosSunsetPastel);
-    vec3 violetCol = mix(vec3(1.32, 1.04, 0.82), vec3(1.0), atmosSunsetPastel);
-    vec3 tintCol = mix(violetCol, roseCol, pow(towardSun, 0.6));
-    float skyReach  = smoothstep(atmosSunsetSkyTop, -0.05, rd.y);
-    float cL        = dot(col, vec3(0.2126, 0.7152, 0.0722));
-    float cloudEmph = mix(0.85, 1.2, smoothstep(0.25, 0.8, cL));
-    float amt = sunsetT * skyReach * atmosSunsetSkyTint * cloudEmph * clearness;
-    vec3 target = tintCol * mix(cL, 1.0, 0.18);
-    return mix(col, target, clamp(amt, 0.0, 0.92));
 }
 
 // aerial perspective //
@@ -434,9 +430,8 @@ vec3 atmAerialPBR(vec3 surfaceColor, sampler2D skyViewTex, vec2 res,
     float dim     = mix(1.0 - rainStrength * 0.15, 1.0, apNight) * timeFix;
     skyC *= mix(1.0, dim, keep);
 
-    skyC = atmSunsetTint(skyC, rd, sunDir, clearness * clearness);
-
-    vec3 nightFloor = mix(atmosApNightSky * 4.0, atmosOvercastTint * 0.03, rain);
+    // night floor fades in with the night sky
+    vec3 nightFloor = mix(atmosApNightSky * 4.0 * night, atmosOvercastTint * 0.03, rain);
     skyC = max(skyC, nightFloor * atmosApSourceExposure * keep);
 
     fogColorOut = skyC;

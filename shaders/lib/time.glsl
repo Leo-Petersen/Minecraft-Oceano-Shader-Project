@@ -33,3 +33,6 @@ float time[7] = float[7](tDawn, tMorning, tNoon, tAfternoon, tSunset, tNight, tT
 #define atmSwapOuter 0.10
 
 float transitionFade = smoothstep(atmSwapInner, atmSwapOuter, abs(sunElevation));
+float lightSwapFade = sunElevation > 0.0 ? smoothstep(0.005, 0.03, sunElevation) : transitionFade;
+float lowSunDirect  = sunElevation > 0.0 ? smoothstep(0.03, 0.06, sunElevation)
+                                         * mix(0.2, 1.0, smoothstep(0.02, 0.10, sunElevation)) : 1.0;
