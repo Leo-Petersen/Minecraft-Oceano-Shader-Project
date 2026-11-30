@@ -13,6 +13,7 @@ varying vec3 viewNormal;
 attribute vec4 at_tangent;
 
 #include "/lib/settings.glsl"
+#define atmWantCloudAmb
 #include "/lib/atmFrame.glsl"
 
 void main() {

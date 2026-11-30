@@ -4,6 +4,7 @@ varying vec2 texcoord;
 uniform mat4 gbufferModelViewInverse;
 
 #include "/lib/settings.glsl"
+#define atmWantCloudAmb
 #include "/lib/atmFrame.glsl"
 
 void main(){

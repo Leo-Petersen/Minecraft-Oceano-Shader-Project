@@ -194,6 +194,8 @@
         #define cloudTransitionDim 0.15     // [0.00 0.05 0.10 0.15 0.20 0.30 0.40 0.50]
         #define cloudWindSpeed 5            // [0 1 2 3 4 5 6 7 8 9 10 20 50 100 200 300 400 500] wind speed in m/s
         #define cloudEvolve 0.2     // [0.0 0.1 0.2 0.3 0.4 0.5 0.8 1.0] Shape change over time
+        #define cloudSkyVariety 1.00        // [0.00 0.25 0.50 0.75 1.00] Rate of day to day weather and cloud height change
+        #define cloudDynamics 1.00          // [0.00 0.50 1.00 1.50 2.00] How visibly the cumulus change
         
 
 //TO DO: add more dimension options, then add to user settings//

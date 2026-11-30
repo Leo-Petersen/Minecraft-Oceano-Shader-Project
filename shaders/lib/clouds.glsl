@@ -122,6 +122,53 @@ float vcTopCu = cloudCumulusTop - 90.0 * rainStrength;
 vec2  vcWind     = vec2(frameTimeCounter * cloudWindSpeed, frameTimeCounter * cloudWindSpeed * 0.3);
 float vcSizeSqrt = sqrt(cloudSize);
 
+// Day to day sky change and cloud dynamics //
+uniform int worldDay;
+
+float vcWxCover = 0.0, vcWxBig = 0.0, vcWxTall = 0.0, vcWxThick = 1.0, vcWxBase = 0.0;
+float vcCoverDrift = 0.0;
+vec2  vcDyn1 = vec2(0.0), vcDyn2 = vec2(0.0);
+float vcRise = 0.0;
+float vcCovN1 = 0.5;   // this cloud's own mid scale coverage noise, gives each cloud its own height
+
+float vcWxHash(float d, float k) {
+	float p = fract((d + k * 1013.0) * 0.1031);
+	p *= p + 33.33;
+	p *= p + p;
+	return fract(p);
+}
+
+void vcWxInit() {
+	float tw   = float(worldDay) + ticks / 24000.0 - 0.25;   // whole numbers at noon
+	float day  = floor(tw);
+	float u    = smoothstep(0.30, 0.70, fract(tw));          // changes between 13200ish and 22800ish
+	#define vcWxState(k) mix(vcWxHash(day, k), vcWxHash(day + 1.0, k), u)
+
+	float v    = cloudSkyVariety;
+	float conv = smoothstep(0.35, 0.85, vcWxState(2.0)) * v;
+	float tod  = fract(ticks / 24000.0);                      // 0 sunrise, 0.25 noon, 0.5 sunset
+	// convective build up
+	float aft  = smoothstep(0.08, 0.36, tod) * (1.0 - smoothstep(0.40, 0.56, tod));
+	// daytime heating
+	float heat = smoothstep(0.00, 0.30, tod) * (1.0 - smoothstep(0.45, 0.70, tod));
+
+	vcWxCover  = (vcWxState(0.0) - 0.5) * 0.30 * v + conv * 0.10 * aft;
+	vcWxBig    = (vcWxState(1.0) - 0.5) * 0.80 * v;
+	vcWxTall   = conv * (0.12 + 0.18 * aft);
+	vcWxThick  = 1.0 + conv * 0.20 * aft;
+	// cloud base
+	vcWxBase   = ((vcWxState(7.0) - 0.5) * 160.0 + (heat * 90.0 - 30.0)) * v;
+	vcBase     = cloudBottom - cloudRainDrop * rainStrength - 40.0 * atmStorm + vcWxBase;
+	vcTopCu    = cloudCumulusTop - 90.0 * rainStrength + vcWxBase;
+	vcCoverDrift = 0.10 * sin(frameTimeCounter * cloudEvolve * 0.006);
+
+	float td = frameTimeCounter * cloudDynamics;
+	vcDyn1 = vec2( 0.85, -0.53) * (td * 1.6);   // m/s relative to the 'main pattern'
+	vcDyn2 = vec2(-0.60,  0.80) * (td * 3.0);
+	vcRise = td * 1.2;                          // billows rise about 1 m/s
+	#undef vcWxState
+}
+
 float vcBayer2(vec2 a) { a = floor(a); return fract(dot(a, vec2(0.5, a.y * 0.75))); }
 #define vcBayer4(a)  (vcBayer2(0.5 * (a)) * 0.25 + vcBayer2(a))
 #define vcBayer8(a)  (vcBayer4(0.5 * (a)) * 0.25 + vcBayer2(a))
@@ -152,7 +199,7 @@ vec3 vcLatticePos(vec3 wpos, float oct) {
 	float cell = cloudDetailCell * vcSizeSqrt / oct;
 	vec3 lp;
 	lp.xz = (wpos.xz + vcWind) / cell;
-	lp.y  = wpos.y / (cell * cloudDetailVaspect);
+	lp.y  = (wpos.y - vcRise) / (cell * cloudDetailVaspect);
 	return lp;
 }
 
@@ -179,21 +226,22 @@ float vcCoverage(vec2 p) {
 
 	float freq = cloudScale / cloudSize;
 	float n0 = vcNoise(q * freq);
-	float n1 = vcNoise(q * freq * 2.3 + 4.7);
-	float n2 = vcNoise(q * freq * 5.1 + 8.1);
+	float n1 = vcNoise((q + vcDyn1) * (freq * 2.3) + 4.7);
+	float n2 = vcNoise((q + vcDyn2) * (freq * 5.1) + 8.1);
+	vcCovN1 = n1;
 	float n = n0 * 0.6 + n1 * 0.3 + n2 * 0.1;
-	float cover = mix(cloudCoverage, 0.80, rainStrength) + 0.10 * sin(t * 0.006);
+	float cover = mix(cloudCoverage + vcWxCover, 0.80, rainStrength) + vcCoverDrift;
 
 	// occasional large clouds that tower because of the height coupling
 	float broad  = vcNoise(q * (cloudScale * 0.18 / cloudSize) + 0.71);
-	float bigLo  = mix(1.05, 0.30, cloudBigClouds);
+	float bigLo  = mix(1.05, 0.30, clamp(cloudBigClouds + vcWxBig, 0.0, 1.0));
 	float bigZone = smoothstep(bigLo, bigLo + 0.16, broad);
 
     float th = (0.5 - cover * 0.5) - bigZone * cloudBigMerge;
     float c = clamp((n - th) / max(1.0 - th, 0.001), 0.0, 1.0);
 
     float sep = mix(cloudSeparation, 0.55, rainStrength);
-    c = pow(c, sep);
+    if (sep != 1.0) c = pow(c, sep);   // skip the pow (exp2 + log2) at the default 1.0
 
 	float gap = vcBil(n1) * 0.7 + vcBil(n2) * 0.3;
 	c = clamp(c - gap * cloudPuff * (1.0 - bigZone) * (1.0 - rainStrength * 0.6), 0.0, 1.0);
@@ -211,7 +259,7 @@ float vcReflectTrans = 1.0;
 
 float vcEnvelope(float coverage, float relH) {
 	float up = max(relH - cloudBaseFlat, 0.0);
-	float env = coverage * coverage * cloudThickness - up * up * up * cloudTopFall;
+	float env = coverage * coverage * (cloudThickness * vcWxThick) - up * up * up * cloudTopFall;
 
 	env *= smoothstep(0.0, cloudBaseFlat, relH);
 
@@ -246,9 +294,11 @@ float vcDensity(vec3 wpos) {
 	if (coverage <= 0.0) return 0.0;
 
 	float hn = vcNoise(vcScrollXZ(wpos) * (cloudScale * cloudHeightFreq / cloudSize) + 11.7);
-	float hz = smoothstep(cloudHeightBias - 0.20, cloudHeightBias + 0.20, hn);
+	float hb = cloudHeightBias - vcWxTall;
+	float hz = smoothstep(hb - 0.20, hb + 0.20, hn);
 	float hc = smoothstep(0.10, 0.55, coverage);
-	float dev = clamp(mix(hc, hz, 0.5), 0.0, 1.0);
+	// region (hz), cloud size (hc) and each clouds own development (vcCovN1)
+	float dev = clamp(mix(hc, hz, 0.5) + (vcCovN1 - 0.5) * 0.9 * cloudSkyVariety, 0.0, 1.0);
 	vcHeightFac = mix(1.0 - cloudHeightVar, 1.0 + cloudHeightVar, dev);
 
 	float relH = (wpos.y - vcBase) / (vcVariedTop - vcBase);
@@ -275,6 +325,8 @@ float vcDensity(vec3 wpos) {
 
 	// Height based erosion, so clouds aren't just big smooth bricks
 	float carve = cloudDetail * (0.2 + relH) * (1.0 - rainStrength * 0.22);
+	// cloud types
+	carve *= 1.0 + (dev - 0.5) * 0.35 * cloudSkyVariety;
 	carve *= mix(1.0, mix(0.35, 1.4, smoothstep(0.42, 1.3, coverage)), rainStrength);
 	float d = env - billow * billow * carve; // squared keeps lobe cores round and dense
 
@@ -339,6 +391,7 @@ float vcLightMarch(vec3 pos, vec3 sunDir, float coverage) {
 vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int steps, float sunElevY, out float apparentDist) {
 
     apparentDist = 1e6;
+    vcWxInit();
 
 	vec3 sunDir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
 
@@ -353,12 +406,12 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 
 	float entryT, exitT;
 	if (abs(dy) < 1e-4) {
-		if (camY <= vcBase || camY >= cloudTop) return vec4(backScatter, backTrans);
+		if (camY <= vcBase || camY >= cloudTop + vcWxBase) return vec4(backScatter, backTrans);
 		entryT = 0.0;
 		exitT  = 100000.0;
 	} else {
 		float t0 = (vcBase - camY) / dy;
-		float t1 = (cloudTop    - camY) / dy;
+		float t1 = (cloudTop + vcWxBase - camY) / dy;
 		entryT = min(t0, t1);
 		exitT  = max(t0, t1);
 	}
@@ -378,11 +431,12 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 
 	float cloudSwapFade = smoothstep(0.005, 0.03, abs(sunElevation));
 	float cloudSunUp    = smoothstep(0.005, 0.03, sunElevation);
-	vec3 sunColor = (atmSunHue * atmDN * cloudSunUp + atmMoonLight * atmMoon * 0.4)
+	vec3 sunColor = (atmSunHueAdapt * atmDN * cloudSunUp + atmMoonLight * atmMoon * 0.4)
 	          		* cloudSunBrightness * cloudSwapFade * (1.0 - rainStrength * 0.97);
 
 	float cloudTwGain = atmTwilightGain(sunDirTrue.y);
-	vec3 skyAmb  = atmSkyAmbient(colortex15, res, sunDirTrue) * cloudTwGain;
+	// sky light from the whole dome (per frame! saves a ton on performance)
+	vec3 skyAmb  = atmCloudAmbFrame * 0.72 * cloudTwGain;
 	float skyLum = max(dot(skyAmb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
 	float lowSun = 1.0 - smoothstep(0.0, 0.40, sunDirTrue.y);
 

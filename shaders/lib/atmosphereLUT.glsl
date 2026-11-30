@@ -358,6 +358,22 @@ vec3 atmSunColor(sampler2D transTex, vec2 res, vec3 sunDir) {
     return tr * atmosSunBrightness * below * (1.0 - rainStrength * 0.97);
 }
 
+// Average sky radiance over the whole upper dome
+vec3 atmSkyDome(sampler2D skyViewTex, vec2 res, vec3 sunDir) {
+    vec3 acc = vec3(0.0);
+    atmWantBand = false;
+    for (int i = 0; i < 6; i++) {
+        float s = (float(i) + 0.5) / 6.0;
+        float c = sqrt(1.0 - s * s);
+        for (int j = 0; j < 8; j++) {
+            float a = (float(j) + 0.5 * float(i - 2 * (i / 2))) * 0.78539816;
+            acc += atmSky(skyViewTex, res, vec3(c * cos(a), s, c * sin(a)), sunDir);
+        }
+    }
+    atmWantBand = true;
+    return acc * (1.0 / 48.0);
+}
+
 vec3 atmSkyAmbient(sampler2D skyViewTex, vec2 res, vec3 sunDir) {
     vec3 acc = vec3(0.0);
     atmWantBand = false;

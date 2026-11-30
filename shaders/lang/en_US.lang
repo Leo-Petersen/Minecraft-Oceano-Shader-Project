@@ -179,6 +179,10 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudWindSpeed.comment=Speed the clouds drift across the sky.
             option.cloudEvolve=Evolution Speed
             option.cloudEvolve.comment=How quickly cloud shapes change over time.
+            option.cloudSkyVariety=Sky Variety
+            option.cloudSkyVariety.comment=Change of weather over time: more or fewer clouds, higher or lower cloud base, etc.
+            option.cloudDynamics=Cloud Dynamics
+            option.cloudDynamics.comment=How visibly the clouds evolve.
 
     # Weather #
     screen.Weather=Weather

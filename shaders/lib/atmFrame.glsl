@@ -10,6 +10,9 @@ uniform vec3 shadowLightPosition;
 
 varying vec3 atmSunFrame;
 varying vec3 atmAmbFrame;
+#ifdef atmWantCloudAmb
+varying vec3 atmCloudAmbFrame;   // sky light on the clouds (whole dome average)
+#endif
 
 void computeAtmFrame(bool sunFromShadowLight) {
     vec3 sunTrue = normalize(mat3(gbufferModelViewInverse) * sunPosition);
@@ -17,4 +20,7 @@ void computeAtmFrame(bool sunFromShadowLight) {
     vec2 res = vec2(viewWidth, viewHeight);
     atmSunFrame = atmSunColor(colortex14, res, sunDir);
     atmAmbFrame = atmSkyAmbient(colortex15, res, sunTrue);
+    #ifdef atmWantCloudAmb
+    atmCloudAmbFrame = atmSkyDome(colortex15, res, sunTrue);
+    #endif
 }

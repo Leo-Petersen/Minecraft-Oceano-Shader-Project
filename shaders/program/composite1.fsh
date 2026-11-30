@@ -48,6 +48,7 @@ vec3 atmSunTrue = normalize(mat3(gbufferModelViewInverse) * sunPosition);
 varying vec3 atmSunFrame;
 vec3 atmSun = atmSunFrame;
 varying vec3 atmAmbFrame;
+varying vec3 atmCloudAmbFrame;
 vec3 atmAmb = atmAmbFrame;
 #define atmosphereSun
 #include "/lib/lightCol.glsl"

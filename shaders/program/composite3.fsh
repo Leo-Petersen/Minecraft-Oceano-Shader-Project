@@ -97,6 +97,7 @@ const bool colortex0MipmapEnabled = true;
 varying vec3 atmSunFrame;
 vec3 atmSun = atmSunFrame;
 varying vec3 atmAmbFrame;
+varying vec3 atmCloudAmbFrame;
 vec3 atmAmb = atmAmbFrame;
 #include "/lib/lightCol.glsl"
 #include "/lib/raytrace.glsl"
