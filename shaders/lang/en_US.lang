@@ -106,6 +106,8 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudReflections.comment=Renders the volumetric clouds in reflective surfaces such as water.
         option.cloudReflSteps=Reflection Steps
             option.cloudReflSteps.comment=Raymarch steps used when clouds are drawn in reflections.
+        option.fakeCloudShadows=Fake Cloud Shadows
+            option.fakeCloudShadows.comment=Cheap noise based cloud shadows on Distant Horizons terrain. (They don't follow the real clouds)
 
         # Shape & Coverage #
         screen.CloudShape=Shape & Coverage
@@ -174,8 +176,6 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudMs.comment=Multiple scattering fill light inside the clouds.
             option.cloudPowder=Powder Effect
             option.cloudPowder.comment=Strength of the powder / dark edge effect.
-            option.cloudFarShadow=Neighbour Shadowing
-            option.cloudFarShadow.comment=How strongly nearby clouds shade each other at low sun.
             option.cloudHazeDist=Night Haze Distance
             option.cloudHazeDist.comment=Distance at which far clouds fade into the night sky.
 
@@ -220,7 +220,6 @@ option.wallWetness=Puddles: Wet Walls
 option.Caustics=Caustics
 option.reflectedCaustics=Caustics Reflections
 option.reflectedCausticsStrength=Strength
-option.CookTorranceGGXBRDF=Specular Reflections
 option.depthFogStr=Water Fog Strength
 option.underFogStr=Underwater Fog Strength
 
@@ -252,10 +251,6 @@ option.materialReflections=Material Reflections
     option.materialReflections.comment=Screen space and sky reflections on LabPBR materials.
 option.materialEmission=Material Emission
 
-    # Specular Settings #
-    screen.Specular=Specular Settings
-        option.pstrength=Specular Strength
-        option.pshininess=Specular Shininess
 
     # Material Reflection Settings #
     screen.MaterialReflections=Material Reflection Settings
@@ -337,18 +332,12 @@ option.screenSunGlare=Screen Sun Glare
         option.colorTemp=Colour Temperature
             option.colorTemp.comment=Enables white-balance adjustment via colour temperature.
         option.colorTemperature=Temperature (K)
-        option.inverseKaris=Inverse Karis
-            option.inverseKaris.comment=Alternate bloom weighting that preserves bright highlights.
 
     # Depth of Field #
     screen.Depth_of_Field=Depth of Field
         option.DOF=Depth of Field
         option.Focal=Focal Distance
 
-    # Sharpening #
-    screen.Sharpen=Sharpening
-        option.Sharpen=Sharpen
-        option.SharpenStr=Sharpen Strength
 
 
 # Waving Foliage #

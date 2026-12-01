@@ -288,7 +288,18 @@ void main() {
 	#endif
 
 	//// Heat Haze ////
-	#if defined heatHaze || (defined NETHER && defined netherHeatHaze) || (!defined NETHER && !defined END && defined overworldHeatHaze)
+	// per dimension toggles, #ifdef so Iris lists them in the menu
+	#undef heatHazeOn
+	#ifdef NETHER
+		#ifdef netherHeatHaze
+			#define heatHazeOn
+		#endif
+	#elif !defined END
+		#ifdef overworldHeatHaze
+			#define heatHazeOn
+		#endif
+	#endif
+	#ifdef heatHazeOn
 	if (isEyeInWater < 0.9 && Depth < 1.0 && !isHand) {
 		float heat = sampleHeat(worldPos);
 		float dist = length(viewPos.xyz);

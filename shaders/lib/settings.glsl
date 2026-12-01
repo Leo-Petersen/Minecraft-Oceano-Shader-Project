@@ -95,8 +95,6 @@
 
 //BRDF//
     #define CookTorranceGGXBRDF
-        #define pshininess 1.00 //[0.01 0.02 0.03 0.04 0.05 0.06 0.07 0.08 0.09 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00 1.25 1.50 1.75 2.00 2.25 2.40 2.75 3.00 3.25 3.50 3.75 4.00 4.25 4.50 4.75 5.00 5.50 6.00 6.50 7.00 7.50 8.00 8.50 9.00 9.50 10.00]
-        #define pstrength 1.00 //[0.01 0.02 0.03 0.04 0.05 0.06 0.07 0.08 0.09 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00 1.25 1.50 1.75 2.00 2.25 2.40 2.75 3.00 3.25 3.50 3.75 4.00 4.25 4.50 4.75 5.00 5.50 6.00 6.50 7.00 7.50 8.00 8.50 9.00 9.50 10.00]
     //#define materialReflections
         #define ssrMaxAlpha 0.5 //[0.25 0.35 0.5 0.65]
         #define reflConeScale 1.0 //[0.5 0.75 1.0 1.5 2.0]
@@ -126,7 +124,6 @@
 
 
 //Post//
-    //#define heatHaze
     #define TAA
     #define ToneMap 1 //[0 1 2 3 5]
         #define acesChromaStrength 0.5 //[0.2 0.3 0.4 0.5 0.6 0.7 0.8 1.0] [ACES Chroma-Preserving] how much real colour is given back to bright areas
@@ -138,7 +135,6 @@
         #define saturation 1.05 //[0 0.05 0.1 0.15 0.2 0.25 0.3 0.35 0.4 0.45 0.5 0.55 0.6 0.65 0.7 0.75 0.8 0.85 0.9 0.95 1 1.05 1.1 1.15 1.2 1.25 1.3 1.35 1.4 1.45 1.5 1.55 1.6 1.65 1.7 1.75 1.8 1.85 1.9 1.95 2]
     //#define FilmGrain
         #define filmGrain 1.00 //[0.01 0.02 0.03 0.04 0.05 0.06 0.07 0.08 0.09 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00 1.20 1.50 1.75 2.00 2.25 2.50 2.75 3.00 3.25 3.50 3.75 4.00 4.25 4.50 4.75 5.00 5.50 6.00 6.50 7.00 7.50 8.00 8.50 9.00 9.50 10.00]
-    //#define inverseKaris
     //#define DOF //[experimental] From old Oceano and has issues, will be redone/fixed
         #define Focal 0.08 //[0.01 0.02 0.03 0.04 0.05 0.06 0.07 0.08 0.09 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00 1.50 2.00 2.50 3.00 3.50 4.00 4.50 5.00 6.00 7.00 8.00 9.00 10.00 20.00 30.00 40.00 50.00 60.00 70.00 80.00 90.00 100.00]
     #define bloom
@@ -163,6 +159,7 @@
     #define VolumetricClouds
     #define cloudReflections
         #define cloudReflSteps 2 // [1 2 3 4 6 8]
+    #define fakeCloudShadows    // Noise based cloud shadows on Distant Horizons terrain
         // Cloud Quality
         #define cloudQuality 2 // [1 2 3 4 5]
 
@@ -188,7 +185,6 @@
         #define cloudBackScatter 0.20       // [0.00 0.10 0.20 0.25 0.30 0.35 0.40 0.50] Light scattered back toward the sun (clouds facing away from the sun)
         #define cloudMs 0.80        // [0.00 0.20 0.40 0.60 0.80 1.00 1.20 1.50] Multiple scattering fill
         #define cloudPowder 0.30    // [0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.80 1.00] Powder/dark edge strength
-        #define cloudFarShadow 0.50 // [0.00 0.25 0.50 0.75 1.00] Neighbouring clouds shading each other
         #define cloudSwirl 0.60     // [0.00 0.20 0.40 0.60 0.80 1.00 1.20 1.50] Billow swirl
 
         #define cloudSunBrightness 2.5      // [1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 6.0 7.0 8.0 9.0 10.0] Sun brightness multiplier
@@ -219,7 +215,6 @@
 //misc//
     //#define overworldHeatHaze
     //#define defaultClouds
-    //#define VHS
     //#define whiteWorld
     //#define alwaysPuddles
     #define grassHeight 0 //[0 0.05 0.1 0.15 0.2 0.25 0.3 0.35 0.4 0.45 0.5 0.55 0.6 0.65 0.7 0.75 0.8 0.85 0.9 0.95 1 1.05 1.1 1.15 1.2 1.25 1.3 1.35 1.4 1.45 1.5 1.55 1.6 1.65 1.7 1.75 1.8 1.85 1.9 1.95 2 2.05 2.1 2.15 2.2 2.25 2.3 2.35 2.4 2.45 2.5 2.55 2.6 2.65 2.7 2.75 2.8 2.85 2.9 2.95 3]

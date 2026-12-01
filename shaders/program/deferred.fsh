@@ -230,9 +230,11 @@ void main() {
     #ifdef DISTANT_HORIZONS
         distNorm = max(120.0, dhRenderDistance * 0.5);
     #endif
+    #ifdef fakeCloudShadows
     float clouddistFactor = length(worldPos.xz) / far;
           clouddistFactor = pow(clouddistFactor, 2.2);
           clouddistFactor = 1.0 - exp(-0.24 * clouddistFactor);
+    #endif
     float distFactor = length(worldPos.xz) / distNorm;
           distFactor = pow(distFactor, 2.2);
           distFactor = 1.0 - exp(-1.2 * distFactor);
@@ -395,7 +397,9 @@ void main() {
         float dhSh = 0.0;
         if (Diffuse > 0.001) {
             dhSh = GetDHShadow(viewPos.xyz, normalize(shadowLightPosition), IGN);
+            #ifdef fakeCloudShadows
             dhSh *= fakeCloudShadow(worldPos, clouddistFactor);
+            #endif
         }
         ShadowAccum = mix(vec3(0.0), sunlightCol*Diffuse*lightSwapFade*lowSunDirect*4*mix(1.0, 0.85, distFactor), dhSh);
     } else
@@ -446,7 +450,9 @@ void main() {
             float dhSh = 0.0;
             if (Diffuse > 0.001) {
                 dhSh = GetDHShadow(viewPos.xyz, normalize(shadowLightPosition), IGN);
+                #ifdef fakeCloudShadows
                 dhSh *= fakeCloudShadow(worldPos, clouddistFactor);
+                #endif
             }
             //vec3 dhShadowVal = mix(shadowDistColor, sunlightCol * Diffuse * lightSwapFade * 5.0, dhSh);
             vec3 dhShadowVal = mix(vec3(0.0), sunlightCol * Diffuse * lightSwapFade * lowSunDirect * 5.0, dhSh);

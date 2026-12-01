@@ -279,24 +279,6 @@ float vcLightMarch(vec3 pos, vec3 sunDir, float coverage) {
         od += vcDensityShadowFast(pos, cm.r, cm.g) * stepSize;
         stepSize *= 1.7;
     }
-
-    // One long sample past the end of the march (Horizon Zero Dawn style), envelope only with average erosion
-    // so it only costs a map fetch. This is what lets neighbouring clouds shade each other at low sun
-    if (cloudFarShadow > 0.0) {
-        vec3 fp = pos + sunDir * stepSize;
-        if (fp.y < layerTop && fp.y > vcBase) {
-            vec2 cm = vcCovAt(fp);
-            if (cm.r > 0.0) {
-                float top  = vcBase + (vcTopCu - vcBase) * vcHeightFacFromDev(cm.g);
-                float relH = (fp.y - vcBase) / (top - vcBase);
-                if (relH > 0.0 && relH < 1.0) {
-                    float env = vcEnvelope(cm.r, relH);
-                    float d   = clamp(env - 0.22 * cloudDetail * (0.2 + relH), 0.0, 1.0);
-                    od += d * stepSize * cloudFarShadow;
-                }
-            }
-        }
-    }
     return od * cloudDensity * cloudSelfshadow;
 }
 
