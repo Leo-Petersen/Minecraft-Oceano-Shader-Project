@@ -89,13 +89,12 @@ uniform sampler2D cloudCovSampler;
 #define cloudNoiseRes 2048.0
 #define cloudNoiseYoffset 193.0
 
-#define cloudNoiseSingleFetch
 
 #define cloudIso 0.0795775   // isotropic phase value, 1/(4*pi)
 
-#define cloudDetailDist 2500.0    // max distancefor the 3rd detail octave
+#define cloudDetailDist 2500.0    // 3rd detail octave at full strength within this distance, faded out by 1.4x
 #define cloudDetail3Weight 0.10   // amplitude of the 3rd octave
-#define cloudDetail3EnvGate 0.60  // only run 3rd octave where env < this
+#define cloudDetail3EnvGate 0.60  // only run 3rd octave where env < this (fades in over the last 0.15)
 #define cloudDetail2Near 3000.0   // 2nd detail octave at full weight within this distance
 #define cloudDetail2Far  6000.0   // 2nd octave faded out beyond this
 #define cloudShapeOct 0.5         // frequency of the low 'shape' octave
@@ -109,16 +108,22 @@ float vcValNoise(vec3 pos) {
 	vec3 pi = floor(pos);
 	vec3 pf = fract(pos);
 	pf = pf * pf * (3.0 - 2.0 * pf);
-	vec2 uv = pi.xz + pf.xz + pi.y * vec2(0.0, cloudNoiseYoffset);
-	vec2 coord = uv / cloudNoiseRes;
-#ifdef cloudNoiseSingleFetch
+	float pair = floor(pi.y * 0.5);
+	bool  odd  = (pi.y - pair * 2.0) > 0.5;
+	vec2  pc   = (pi.xz + pf.xz + pair * vec2(0.0, cloudNoiseYoffset)) / cloudNoiseRes;
+	vec2  a    = texture2D(noisetex, pc).rg;
+	float b    = texture2D(noisetex, pc + (odd ? vec2(0.0, cloudNoiseYoffset / cloudNoiseRes) : vec2(0.0))).r;
+	return mix(odd ? a.g : a.r, odd ? b : a.g, pf.y);
+}
+
+float vcValNoiseFine(vec3 pos, float phase) {
+	pos.y += phase;
+	vec3 pi = floor(pos);
+	vec3 pf = fract(pos);
+	pf = pf * pf * (3.0 - 2.0 * pf);
+	vec2 coord = (pi.xz + pf.xz + pi.y * vec2(0.0, cloudNoiseYoffset)) / cloudNoiseRes;
 	vec2 xy = texture2D(noisetex, coord).yx;
 	return mix(xy.r, xy.g, pf.y);
-#else
-	float n0 = texture2D(noisetex, coord).x;
-	float n1 = texture2D(noisetex, coord + vec2(0.0, cloudNoiseYoffset) / cloudNoiseRes).x;
-	return mix(n0, n1, pf.y);
-#endif
 }
 
 vec3 vcLatticePos(vec3 wpos, float oct) {
@@ -176,7 +181,7 @@ float vcDensity(vec3 wpos) {
 		if (relH <= 0.0 || relH >= 1.0) return 0.0;
 		float env = vcEnvelope(coverage, relH);
 		if (env <= 0.0) return 0.0;
-		float e1 = vcValNoise(vcLatticePos(wpos, 1.0));	// single octave, no swirl
+		float e1 = vcValNoiseFine(vcLatticePos(wpos, 1.0), 0.5);	// single octave, no swirl
 		float b = vcBil(e1);
 		float d = env - b * b * cloudDetail * (0.2 + relH);
 		return clamp(d, 0.0, 1.0);
@@ -199,7 +204,7 @@ float vcDensity(vec3 wpos) {
 	float dist2 = dot(dvec, dvec);
 
 	float e0 = vcValNoise(vcLatticePos(wpos, cloudShapeOct));
-	float e1 = vcValNoise(vcLatticePos(wpos, 1.0));
+	float e1 = vcValNoiseFine(vcLatticePos(wpos, 1.0), 0.5);
 	float billow = vcBil(e0) * cloudShapeWeight + vcBil(e1) * 0.28;
 
 	// 2nd detail octave, fade out with distance, skip the fetch once it's gone. This skip should save performance
@@ -208,7 +213,7 @@ float vcDensity(vec3 wpos) {
 	if (w2 > 0.001) {
 		vec3 lp2 = vcLatticePos(wpos, 2.2);
 		lp2.xz += (e1 - 0.5) * cloudSwirl; // warp fine detail
-		billow += vcBil(vcValNoise(lp2)) * 0.12 * w2;
+		billow += vcBil(vcValNoiseFine(lp2, 0.37)) * 0.12 * w2;
 	}
 
 	// Height based erosion, so clouds aren't just big smooth bricks
@@ -219,9 +224,12 @@ float vcDensity(vec3 wpos) {
 	float d = env - billow * billow * carve; // squared keeps lobe cores round and dense
 
 	// Gated 3rd octave
-	if (dist2 < cloudDetailDist * cloudDetailDist && env < cloudDetail3EnvGate) {
-		float e3 = vcValNoise(vcLatticePos(wpos, 5.0));
-		billow += vcBil(e3) * cloudDetail3Weight;
+	// both gates fade instead of cutting off, this fixes hard cutoff across clouds
+	float w3 = (1.0 - smoothstep(cloudDetailDist * cloudDetailDist, 1.96 * cloudDetailDist * cloudDetailDist, dist2))
+	         * (1.0 - smoothstep(cloudDetail3EnvGate - 0.15, cloudDetail3EnvGate, env));
+	if (w3 > 0.001) {
+		float e3 = vcValNoiseFine(vcLatticePos(wpos, 5.0), 0.0);
+		billow += vcBil(e3) * cloudDetail3Weight * w3;
 		d = env - billow * billow * carve;
 	}
 
@@ -236,7 +244,7 @@ float vcDensityShadowFast(vec3 wpos, float coverage, float dev) {
     if (relH <= 0.0 || relH >= 1.0) return 0.0;
     float env = vcEnvelope(coverage, relH);
     if (env <= 0.0) return 0.0;
-    float b = vcBil(vcValNoise(vcLatticePos(wpos, 1.0)));
+    float b = vcBil(vcValNoiseFine(vcLatticePos(wpos, 1.0), 0.5));   // same as the clouds e1 so self shadowing lines up
     float d = env - b * b * cloudDetail * (0.2 + relH);
     return clamp(d, 0.0, 1.0);
 }

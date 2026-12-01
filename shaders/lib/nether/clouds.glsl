@@ -81,11 +81,11 @@ ivec2 vcCheckerOffset(int i) { return vcCheckerTable[i]; }
 #define netherFadeFar  240.0
 
 #define netherWindSpeed 0.25
+#define netherDetail    2.5   // billow carve depth, separate from the overworld's cloudDetail
 
 // Noise config.
 #define cloudNoiseRes 2048.0
 #define cloudNoiseYoffset 193.0
-#define cloudNoiseSingleFetch
 
 float vcReflectTrans = 1.0;
 bool  vcCheapLight   = false;
@@ -102,16 +102,10 @@ float vcValNoise(vec3 pos) {
 	vec3 pi = floor(pos);
 	vec3 pf = fract(pos);
 	pf = pf * pf * (3.0 - 2.0 * pf);
-	vec2 uv = pi.xz + pf.xz + pi.y * vec2(0.0, cloudNoiseYoffset);
-	vec2 coord = uv / cloudNoiseRes;
-#ifdef cloudNoiseSingleFetch
+	// single fetch is fine here, the fog bank is much thinner than a lattice level so it never crosses one (no seam)
+	vec2 coord = (pi.xz + pf.xz + pi.y * vec2(0.0, cloudNoiseYoffset)) / cloudNoiseRes;
 	vec2 xy = texture2D(noisetex, coord).yx;
 	return mix(xy.r, xy.g, pf.y);
-#else
-	float n0 = texture2D(noisetex, coord).x;
-	float n1 = texture2D(noisetex, coord + vec2(0.0, cloudNoiseYoffset) / cloudNoiseRes).x;
-	return mix(n0, n1, pf.y);
-#endif
 }
 
 // wind scrolled 3D lattice
@@ -179,12 +173,12 @@ float vcDensity(vec3 wpos) {
 
 	if (vcCheapLight) {
 		float b = vcBil(vcValNoise(vcLatticePos(swirled, 0.55 / bs)));
-		return clamp(env - b * b * cloudDetail * 0.35, 0.0, 1.0);
+		return clamp(env - b * b * netherDetail * 0.35, 0.0, 1.0);
 	}
 
 	float meso = vcValNoise(vcLatticePos(swirled, 0.55 / bs));
 	float billow = vcBil(macro) * 0.35 + vcBil(meso) * 0.65;
-	float carve  = cloudDetail * 0.22 * (0.4 + 0.6 * depth);
+	float carve  = netherDetail * 0.22 * (0.4 + 0.6 * depth);
 	float d = env - billow * billow * carve;
 	return clamp(d, 0.0, 1.0);
 }

@@ -105,6 +105,7 @@ ivec2 vcCheckerOffset(int i) { return vcCheckerTable[i]; }
 #define diskCoverage   0.9
 #define diskSeparation 0.90
 #define billowScale    1.60
+#define endDetail      2.5    // billow carve depth, separate from the overworld's cloudDetail
 
 // spiral arms
 #define diskArms          2.0
@@ -143,7 +144,6 @@ ivec2 vcCheckerOffset(int i) { return vcCheckerTable[i]; }
 // Noise config.
 #define cloudNoiseRes 2048.0
 #define cloudNoiseYoffset 193.0
-#define cloudNoiseSingleFetch
 #define cloudIso 0.0795775
 
 float vcBase  = cloudBottom;
@@ -160,16 +160,12 @@ float vcValNoise(vec3 pos) {
 	vec3 pi = floor(pos);
 	vec3 pf = fract(pos);
 	pf = pf * pf * (3.0 - 2.0 * pf);
-	vec2 uv = pi.xz + pf.xz + pi.y * vec2(0.0, cloudNoiseYoffset);
-	vec2 coord = uv / cloudNoiseRes;
-#ifdef cloudNoiseSingleFetch
-	vec2 xy = texture2D(noisetex, coord).yx;
-	return mix(xy.r, xy.g, pf.y);
-#else
-	float n0 = texture2D(noisetex, coord).x;
-	float n1 = texture2D(noisetex, coord + vec2(0.0, cloudNoiseYoffset) / cloudNoiseRes).x;
-	return mix(n0, n1, pf.y);
-#endif
+	float pair = floor(pi.y * 0.5);
+	bool  odd  = (pi.y - pair * 2.0) > 0.5;
+	vec2  pc   = (pi.xz + pf.xz + pair * vec2(0.0, cloudNoiseYoffset)) / cloudNoiseRes;
+	vec2  a    = texture2D(noisetex, pc).rg;
+	float b    = texture2D(noisetex, pc + (odd ? vec2(0.0, cloudNoiseYoffset / cloudNoiseRes) : vec2(0.0))).r;
+	return mix(odd ? a.g : a.r, odd ? b : a.g, pf.y);
 }
 
 float vcOmega(float r) { return orbitDir * orbitSpeed * pow(max(r, diskInner), -1.5); }
@@ -254,7 +250,7 @@ float vcDensity(vec3 wpos) {
 
 	if (vcCheapLight) {
 		float b = vcBil(vcValNoise(vcLatticePos(mpos, 1.0 / bs)));
-		return clamp(env - b * b * cloudDetail * 0.4, 0.0, 1.0);
+		return clamp(env - b * b * endDetail * 0.4, 0.0, 1.0);
 	}
 
 	float e0 = vcValNoise(vcLatticePos(mpos, 0.5 / bs));
@@ -264,7 +260,7 @@ float vcDensity(vec3 wpos) {
 	float e2 = vcValNoise(lp2);
 
 	float billow = vcBil(e0) * 0.50 + vcBil(e1) * 0.32 + vcBil(e2) * 0.18;
-	float carve  = cloudDetail * (0.32 + 0.38 * abs(hn));
+	float carve  = endDetail * (0.32 + 0.38 * abs(hn));
 	float d = env - billow * billow * carve;
 	return clamp(d, 0.0, 1.0);
 }
@@ -280,7 +276,7 @@ float vcDensityShadow(vec3 wpos) {
 	float env = coverage * exp(-hn * hn) * cloudThickness;
 	if (env <= 0.001) return 0.0;
 	float b = vcBil(vcValNoise(vcLatticePos(vcMaterialPos(wpos), 1.0 / billowScale)));
-	return clamp(env - b * b * cloudDetail * 0.4, 0.0, 1.0);
+	return clamp(env - b * b * endDetail * 0.4, 0.0, 1.0);
 }
 
 float vcPhaseG(float x, float g) {
