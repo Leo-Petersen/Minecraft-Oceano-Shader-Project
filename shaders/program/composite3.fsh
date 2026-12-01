@@ -110,6 +110,7 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/clouds.glsl"
 #include "/lib/dimensionSky.glsl"
 #include "/lib/lightningFlash.glsl"
+#include "/lib/nightSky.glsl"
 
 const vec3 voxelVolumeSize = vec3(voxelVolumeRes, voxelVolumeRes * 0.5, voxelVolumeRes);
 vec3 worldToVoxelUV(vec3 wpos) {
@@ -771,7 +772,9 @@ void main() {
 			#if !defined NETHER && !defined END
 			float rainCov = texture2D(colortex13, texcoord).a;
 			if (rainCov > 0.002) {
-				vec3 skyEst = (skyBoxCol + lightningSky(worldDir)) * (1.0 - (blindness + darknessFactor) * 0.95);
+				// stars and nebula have to be in here too, otherwise they end up in rainCol and show through the clouds
+				vec3 skyDir = normalize(worldPos);   // same direction composite1 drew them with
+				vec3 skyEst = (skyBoxCol + overworldNightSky(skyDir) + lightningSky(worldDir)) * (1.0 - (blindness + darknessFactor) * 0.95);
 				vec3 rainCol = max(color.rgb - skyEst * (1.0 - rainCov), 0.0);
 				color.rgb = (skyEst * ca + cloudAccum.rgb) * (1.0 - rainCov) + rainCol;
 			} else

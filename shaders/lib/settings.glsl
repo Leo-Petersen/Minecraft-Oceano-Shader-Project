@@ -182,16 +182,19 @@
 
         #define cloudTopFall 1.0            // [0.0 0.25 0.5 0.75 1.0 1.25 1.5 2.0]
         #define cloudBaseFlat 0.24          // [0.00 0.08 0.16 0.24 0.32 0.40 0.50 0.60]
+        #define cloudPlanetRadius 150000.0  // [75000.0 100000.0 150000.0 200000.0 300000.0] Horizon curvature, smaller = horizon clouds closer
 
-        //#define cloudPhysicalScattering     // Mie phase and multiple scattering octaves
+        #define cloudPhysicalScattering     // Mie phase and multiple scattering octaves
         #define cloudBackScatter 0.20       // [0.00 0.10 0.20 0.25 0.30 0.35 0.40 0.50] Light scattered back toward the sun (clouds facing away from the sun)
         #define cloudMs 0.80        // [0.00 0.20 0.40 0.60 0.80 1.00 1.20 1.50] Multiple scattering fill
         #define cloudPowder 0.30    // [0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.80 1.00] Powder/dark edge strength
+        #define cloudFarShadow 0.50 // [0.00 0.25 0.50 0.75 1.00] Neighbouring clouds shading each other
         #define cloudSwirl 0.60     // [0.00 0.20 0.40 0.60 0.80 1.00 1.20 1.50] Billow swirl
 
         #define cloudSunBrightness 2.5      // [1.0 1.5 2.0 2.5 3.0 3.5 4.0 4.5 5.0 6.0 7.0 8.0 9.0 10.0] Sun brightness multiplier
         #define cloudAmbient 2.5            // [0.0 0.4 0.8 1.0 1.2 1.6 2.0 2.5 3.0]
-        #define cloudTransitionDim 0.15     // [0.00 0.05 0.10 0.15 0.20 0.30 0.40 0.50]
+        #define cloudAmbOcclusion 0.60      // [0.00 0.20 0.40 0.60 0.80 1.00] Ambient occlusion inside the clouds
+        #define cloudHazeDist 7000.0        // [4000.0 5000.0 6000.0 7000.0 8000.0 10000.0 12000.0 16000.0] Night haze distance in m
         #define cloudWindSpeed 5            // [0 1 2 3 4 5 6 7 8 9 10 20 50 100 200 300 400 500] wind speed in m/s
         #define cloudEvolve 0.2     // [0.0 0.1 0.2 0.3 0.4 0.5 0.8 1.0] Shape change over time
         #define cloudSkyVariety 1.00        // [0.00 0.25 0.50 0.75 1.00] Rate of day to day weather and cloud height change

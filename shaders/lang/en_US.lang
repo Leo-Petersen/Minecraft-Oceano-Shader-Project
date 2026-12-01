@@ -127,6 +127,8 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudTopFall.comment=Softness of the cloud tops.
             option.cloudBaseFlat=Base Flatten
             option.cloudBaseFlat.comment=Flattens the underside of the clouds.
+            option.cloudPlanetRadius=Horizon Curvature
+            option.cloudPlanetRadius.comment=Curvature of the cloud layer. Smaller values bring the horizon clouds closer.
 
         # Masses & Height #
         screen.CloudMasses=Masses & Height
@@ -162,8 +164,8 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudSunBrightness.comment=Brightness of direct sunlight on the clouds.
             option.cloudAmbient=Ambient Light
             option.cloudAmbient.comment=Ambient sky light contribution on the clouds.
-            option.cloudTransitionDim=Twilight Dimming
-            option.cloudTransitionDim.comment=Dims direct sunlight on the clouds while the sun/moon light switches over.
+            option.cloudAmbOcclusion=Ambient Occlusion
+            option.cloudAmbOcclusion.comment=Darkens the ambient light inside the clouds and under tall ones.
             option.cloudPhysicalScattering=Physical Scattering
             option.cloudPhysicalScattering.comment=Uses a measured cloud droplet (Mie) phase function and multiple scattering octaves. Sharper silver lining toward the sun, softer light deep inside the clouds.
             option.cloudBackScatter=Back Scatter
@@ -172,6 +174,10 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudMs.comment=Multiple scattering fill light inside the clouds.
             option.cloudPowder=Powder Effect
             option.cloudPowder.comment=Strength of the powder / dark edge effect.
+            option.cloudFarShadow=Neighbour Shadowing
+            option.cloudFarShadow.comment=How strongly nearby clouds shade each other at low sun.
+            option.cloudHazeDist=Night Haze Distance
+            option.cloudHazeDist.comment=Distance at which far clouds fade into the night sky.
 
         # Weather & Motion #
         screen.CloudWeather=Weather & Motion
