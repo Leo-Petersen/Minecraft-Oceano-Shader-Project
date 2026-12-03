@@ -94,7 +94,7 @@ vec3 worldToVoxelUV(vec3 worldPos) {
     return voxelPos / voxelVolumeSize;
 }
 
-float undergroundFix = clamp(mix(max(texture2D(colortex2, texcoord).t - 2.0 / 16.0, 0.0) * 1.14285714286, 1.0, clamp((eyeBrightnessSmooth.y / 255.0 - 2.0 / 16.0) * 4.0, 0.0, 1.0)), 0.0, 1.0);
+float undergroundFix; // set in main()
 
 float transparencyFactor =  0.5 * (time[0]) +
                             0.9 * (time[1]) +
@@ -148,6 +148,7 @@ void main() {
     vec4 colortex2Map = texture2D(colortex2, texcoord); // .s = torchLightMap, .t = skyLightMap, .p = material
     vec4 colortex1Map = texture2D(colortex1, texcoord); // .rg = ViewNormal, ba = specular/roughness
     float material = colortex2Map.p;
+    undergroundFix = clamp(mix(max(colortex2Map.t - 2.0 / 16.0, 0.0) * 1.14285714286, 1.0, clamp((eyeBrightnessSmooth.y / 255.0 - 2.0 / 16.0) * 4.0, 0.0, 1.0)), 0.0, 1.0);
     float isglass = float(material > 0.10 && material < 0.12);
     // FORMAT: colortex2.a = parallax self shadow (high 4 bits) + sunk depth (low 4 bits, inverted)
     float parallaxPacked    = floor(colortex2Map.a * 255.0 + 0.5);
@@ -182,6 +183,7 @@ void main() {
          lightMap.t = pow(lightMap.t * (1.0 - darknessLightFactor), 0.5);
 
     vec3 normal = normalize(decodeNormal(colortex1Map.xy));
+    viewNormal = normal;
 
     bool fromDH;
     vec4 viewPos = vec4(reconstructViewPos(texcoord, Depth, fromDH), 1.0);
@@ -307,7 +309,7 @@ void main() {
     
     // Default torch color
     vec3 torchColorBase = vec3(torchR, torchG, torchB) / 255.0;
-    vec3 torchColorWarm = torchColorBase * vec3(1.0, 0.7, 0.4);
+    vec3 torchColorWarm = torchColorBase * vec3(1.0, 0.85, 0.7);
     vec3 defaultTorchColor = mix(torchColorWarm, torchColorBase, lightMap.s);
 
     //// Voxel Lighting ////

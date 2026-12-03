@@ -82,6 +82,12 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/caustics.glsl"
 #include "/lib/fog.glsl"
 #include "/lib/waterFog.glsl"
+#ifdef volumetricLight
+uniform float viewWidth;
+uniform float viewHeight;
+#define VOLFOG_COMPOSITE
+#include "/lib/volFog.glsl"
+#endif
 
 void main() {
 	////Setup world spaces////
@@ -246,7 +252,8 @@ void main() {
 
 	#ifdef volumetricLight
 	if (!isSky(texcoord, Depth)) {
-		color.rgb = getFog(color.rgb, cameraPosition, worldPos, fogColor, iswater, glare, sunCol, transitionFade, skyColor, sunAngleCosine);
+		// marched at half res in composite.csh
+		color.rgb = applyVolFog(color.rgb, sunCol);
 	}
 	#endif
 

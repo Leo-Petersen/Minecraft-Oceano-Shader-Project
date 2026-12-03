@@ -6,7 +6,7 @@ const bool shadowcolor1Nearest = true;
 //// Pixel-Locked (i.e. Block-Aligned) Shadows ////
 
 float Depth = texture2D(depthtex0, texcoord).r;
-vec3 viewNormal = normalize(decodeNormal(texture2D(colortex1, texcoord).xy));
+vec3 viewNormal;
 
 // Snaps camera-relative world position to the block-pixel grid
 #ifdef PixelLockedShadows

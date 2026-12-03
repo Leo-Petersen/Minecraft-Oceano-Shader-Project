@@ -4,6 +4,9 @@
 /*
 const int colortex0Format = R11F_G11F_B10F;
 */
+#ifdef purkinjeShift
+const bool colortex0MipmapEnabled = true; // for the Purkinje adaptation
+#endif
 
 uniform sampler2D noisetex;
 uniform sampler2D depthtex2;
@@ -43,22 +46,10 @@ vec3 luminance(vec3 color, float str) {
 
 #include "/lib/toneMap.glsl"
 
-void main() {
-
-	
-	vec3 color = texture2D(colortex0, texcoord).rgb;
-	vec4 screenPos = vec4(texcoord, Depth, 1.0);
-	vec4 viewPos = gbufferProjectionInverse * (screenPos * 2.0 - 1.0);
-		 viewPos /= viewPos.w;
-
-	#ifdef DOF
-		 color = getDOF(color);
-	#endif
-
+// Tonemap only, saturation is done before this now
+vec3 applyToneMap(vec3 color) {
 	#if ToneMap == 0 //Default MC Tonemap//
 		color *= exposure;
-		color = luminance(color, saturation);
-
 		//The following fixes colors being crushed due to not adgusting out of the srgb pipeline
 		float shoulder = 0.5;
 		vec3 over = max(color - shoulder, 0.0);
@@ -76,18 +67,15 @@ void main() {
 		#ifdef highlightRolloff
 			color = acesHighlightRolloff(color);
 		#endif
-		color = luminance(color, saturation);
 
 	#elif ToneMap == 3 //Filmic_Hejl2015//
 		//color = vec3(1.0) - exp(-color * 1.4);
  		//color = pow(color, vec3(1.1));
 		color = ToneMapFilmic_Hejl2015(color * exposure, 10.0); //(color.rgb input, float whitepoint)
-		color = luminance(color, saturation);
 
 	#elif ToneMap == 4 //Oceano (wip)//
  		color = pow(color, vec3(1/1.0));
 		color = ACES(color * exposure);
-		color = luminance(color, saturation);
 
 	#elif ToneMap == 5 //AgX//
 		//color *= 2;  // Exposure adjustment
@@ -95,6 +83,27 @@ void main() {
 		color = vec3(1.0) - exp(-color * 3.0);
 		//color = luminance(color, saturation);
 	#endif
+	return color;
+}
+
+void main() {
+
+	
+	vec3 color = texture2D(colortex0, texcoord).rgb;
+	vec4 screenPos = vec4(texcoord, Depth, 1.0);
+	vec4 viewPos = gbufferProjectionInverse * (screenPos * 2.0 - 1.0);
+		 viewPos /= viewPos.w;
+
+	#ifdef DOF
+		 color = getDOF(color);
+	#endif
+
+	// Saturation before the tonemap, doing it after was clipping bright colours (AgX has its own)
+	#if ToneMap != 5
+		color = max(luminance(color, saturation), 0.0);
+	#endif
+
+	color = applyToneMap(color);
 
 	// //Duiker//
 	// if (ToneMap == 4) {
@@ -105,8 +114,9 @@ void main() {
 	// }
 
     #ifdef purkinjeShift
-        float sceneLum = dot(color, vec3(0.2126, 0.7152, 0.0722));
-        float adaptationLum = sceneLum * 0.5 + 0.01; // Rough estimate
+        // Adaptation from the whole frame (smallest mip), per pixel was shifting dark daytime shade too
+        vec3  avgScene      = textureLod(colortex0, vec2(0.5), 16.0).rgb;
+        float adaptationLum = dot(applyToneMap(avgScene), vec3(0.2126, 0.7152, 0.0722)) * 0.5 + 0.01;
         
         color = applyPurkinjeShift(color, adaptationLum);
     #endif

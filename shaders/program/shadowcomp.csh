@@ -18,6 +18,11 @@ uniform sampler3D floodfillSamplerCopy;
 uniform vec3 cameraPosition;
 uniform vec3 previousCameraPosition;
 
+// heat is only used by the heat haze, skip it otherwise (saves 5 fetches per voxel every frame)
+#if (defined NETHER && defined netherHeatHaze) || (defined OVERWORLD && defined overworldHeatHaze)
+    #define propagateHeat
+#endif
+
 const ivec3 volumeMax = ivec3(voxelVolumeRes - 1, voxelVolumeRes / 2 - 1, voxelVolumeRes - 1);
 
 ivec3 offsets[6] = ivec3[6](
@@ -104,10 +109,14 @@ void main() {
     if (canPropagate) {
         if ((frameCounter & 1) == 0) {
             light = getFloodfill(floodfillSampler,     previousPos, validPreviousPos);
+            #ifdef propagateHeat
             heat  = getHeatRising(floodfillSampler,     previousPos, validPreviousPos);
+            #endif
         } else {
             light = getFloodfill(floodfillSamplerCopy, previousPos, validPreviousPos);
+            #ifdef propagateHeat
             heat  = getHeatRising(floodfillSamplerCopy, previousPos, validPreviousPos);
+            #endif
         }
     }
 
@@ -118,9 +127,11 @@ void main() {
     }
 
     // Lava (5), Magma (10), Fire (6), SoulFire (11)
+    #ifdef propagateHeat
     if (voxel == 5u || voxel == 10u || voxel == 6u || voxel == 11u) {
         heat = 1.0;
     }
+    #endif
 
     if ((frameCounter & 1) == 0) {
         imageStore(floodfill_img_copy, pos, vec4(light, heat));
