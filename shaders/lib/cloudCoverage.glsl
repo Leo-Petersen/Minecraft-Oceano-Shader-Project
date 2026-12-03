@@ -149,6 +149,24 @@ float vcHeightFacFromDev(float dev) {
 	return mix(1.0 - cloudHeightVar, 1.0 + cloudHeightVar, dev);
 }
 
+// Cloud shape over height, before the billow carve
+float vcEnvelope(float coverage, float relH) {
+	float up = max(relH - cloudBaseFlat, 0.0);
+	float env = coverage * coverage * (cloudThickness * vcWxThick) - up * up * up * cloudTopFall;
+
+	env *= smoothstep(0.0, cloudBaseFlat, relH);
+
+	if (rainStrength > 0.001) {
+		float slab = coverage
+		           * smoothstep(0.00, 0.28, relH)
+		           * (1.0 - smoothstep(0.55, 1.0, relH));
+			  slab *= 0.7 + 0.6 * coverage;  
+		env = mix(env, slab * 1.7, rainStrength * 0.70);
+	}
+
+	return env;
+}
+
 // map is centred on the camera and snapped to whole texels so it doesn't shimmer
 vec2 vcMapOrigin() {
 	return floor(cameraPosition.xz / cloudMapTexel) * cloudMapTexel

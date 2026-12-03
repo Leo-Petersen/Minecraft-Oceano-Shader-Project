@@ -5,6 +5,10 @@
 #define volFogFloor        0.05    // thin uniform term so high air still shafts
 #define volFogEndRay       128.0
 
+#define cloudRaySteps   16
+#define cloudRayDist    6000.0    // how far out the rays go, in blocks
+#define cloudRayDensity 0.00015   // haze per block, sets how fast far rays build up
+
 // View depth of a full-res pixel, vanilla or DH
 // uses the real projection matrices, the old near/far version caused a harsh line at the DH border
 float volFogViewZ(ivec2 px) {
@@ -74,6 +78,10 @@ vec2 volFogMarch(vec2 uv, float sceneDepthLinear, float dither) {
 
     bool eyeWater = isEyeInWater > 0;
 
+    #ifdef realCloudShadows
+    vcWxInit();
+    #endif
+
     float shafts   = 0.0;
     float transmit = 1.0;
 
@@ -90,6 +98,11 @@ vec2 volFogMarch(vec2 uv, float sceneDepthLinear, float dither) {
         vec3 wp = worldA * startRay + worldB;
         float altBlocks = wp.y + eyeAltitude;
         float density = max(exp(-max(altBlocks - FogAltitude, 0.0) / volFogHeightK), volFogFloor);
+
+        #ifdef realCloudShadows
+        // light shafts through the gaps in the clouds
+        if (sunVis > 0.0) sunVis *= vcCloudShadow(wp + cameraPosition, sunDirW, 2);
+        #endif
 
         if (eyeWater && sunVis > 0.0) {
             float distToSurface = abs(wp.y - worldB.y) / max(abs(lightDir.y), 1e-3);
@@ -111,12 +124,66 @@ vec2 volFogMarch(vec2 uv, float sceneDepthLinear, float dither) {
 
     return vec2(shafts, transmit);
 }
+
+// Cloud rays //
+// carries on from where the shadow map march stops
+vec2 volFogCloudRays(vec2 uv, float sceneDepthLinear, float dither) {
+    #if defined realCloudShadows && defined cloudRays
+    if (transitionFade * (1.0 - rainStrength) <= 0.0) return vec2(0.0);
+
+    vec4 vFar  = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
+    vec3 viewK = vFar.xyz / vFar.w;
+    viewK /= -viewK.z;
+    vec3  worldA = mat3(gbufferModelViewInverse) * viewK;
+    float lenA   = length(worldA);
+    vec3  dir    = worldA / lenA;
+    vec3  origin = cameraPosition + gbufferModelViewInverse[3].xyz;
+
+    vcWxInit();
+    float t0 = volFogEndRay * lenA;
+    float t1 = min(sceneDepthLinear * lenA, cloudRayDist);
+    // stop at the cloud base, the clouds are drawn over this later
+    if (origin.y < vcBase && dir.y > 0.0) t1 = min(t1, (vcBase - origin.y) / dir.y);
+    if (t1 <= t0) return vec2(0.0);
+
+    vec3  sunDir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
+    float VoL    = dot(dir, sunDir);
+    float phase  = mix(volFogHG(VoL, -0.15), volFogHG(VoL, clamp(shaftAnisotropy, 0.0, 0.95)), 0.72);
+
+    // steps grow with distance, each one is weighted by the haze it covers
+    float ratio     = t1 / t0;
+    float litAir    = 0.0;
+    float shadedAir = 0.0;
+    float stepStart = t0;
+    float hazeStart = exp(-cloudRayDensity * stepStart);
+    for (int i = 1; i <= cloudRaySteps; i++) {
+        float stepEnd = t0 * pow(ratio, float(i) / float(cloudRaySteps));
+        float hazeEnd = exp(-cloudRayDensity * stepEnd);
+        float haze    = hazeStart - hazeEnd;
+        float sunVis  = vcCloudShadow(origin + dir * mix(stepStart, stepEnd, dither), sunDir, 2);
+        litAir    += haze * sunVis;
+        shadedAir += haze * (1.0 - sunVis);
+        stepStart = stepEnd;
+        hazeStart = hazeEnd;
+    }
+
+    // clear skies don't get the extra glow, the atmosphere already has it
+    return vec2(litAir * phase * vcCloudiness(), shadedAir);
+    #else
+    return vec2(0.0);
+    #endif
+}
 #endif
 
 #ifdef VOLFOG_COMPOSITE
+#define VOLFOG_UPSAMPLE
+#endif
+
+// r = shafts, g = transmittance, b = lit cloud rays, a = cloud shadowed air
+#ifdef VOLFOG_UPSAMPLE
 uniform sampler2D fogSampler;
 
-vec2 volFogUpsample(vec2 fragCoord) {
+vec4 volFogUpsample(vec2 fragCoord) {
     ivec2 lowSize = textureSize(fogSampler, 0);
     ivec2 fullMax = ivec2(viewWidth, viewHeight) - 1;
     float linZ    = volFogViewZ(ivec2(fragCoord));
@@ -125,16 +192,16 @@ vec2 volFogUpsample(vec2 fragCoord) {
     ivec2 b  = ivec2(floor(f));
     vec2  fw = f - vec2(b);
 
-    vec2  sum  = vec2(0.0);
+    vec4  sum  = vec4(0.0);
     float wSum = 0.0;
-    vec2  best = vec2(0.0, 1.0);
+    vec4  best = vec4(0.0, 1.0, 0.0, 0.0);
     float bestErr = 1e9;
 
     for (int i = 0; i < 4; i++) {
         ivec2 o  = ivec2(i & 1, i >> 1);
         ivec2 t  = clamp(b + o, ivec2(0), lowSize - 1);
         float tz = volFogViewZ(min(t * 2 + 1, fullMax));
-        vec2  s  = texelFetch(fogSampler, t, 0).rg;
+        vec4  s  = texelFetch(fogSampler, t, 0);
 
         float err = abs(tz - linZ) / max(linZ, 0.1);
         float wb  = (o.x == 1 ? fw.x : 1.0 - fw.x) * (o.y == 1 ? fw.y : 1.0 - fw.y);
@@ -147,9 +214,11 @@ vec2 volFogUpsample(vec2 fragCoord) {
 
     return wSum > 1e-4 ? sum / wSum : best;
 }
+#endif
 
+#ifdef VOLFOG_COMPOSITE
 vec3 applyVolFog(vec3 color, vec3 sunLightCol) {
-    vec2 fog = volFogUpsample(gl_FragCoord.xy);
+    vec2 fog = volFogUpsample(gl_FragCoord.xy).rg;
 
     vec3 sunLight = sunLightCol;
     if (isEyeInWater > 0) sunLight *= vec3(0.55, 0.72, 0.9);

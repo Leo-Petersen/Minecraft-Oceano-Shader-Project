@@ -131,8 +131,8 @@ void main() {
 			 color += noise;
 	#endif
 	
-	// TPDF dither, breaks up quantization in smooth dark gradients
-	if (rainStrength > 0.0) {
+	// TPDF dither, breaks up quantization in smooth dark gradients (night sky, fog)
+	{
 		vec2 dseed = gl_FragCoord.xy + frameTimeCounter * 17.0;
 		float r1 = fract(sin(dot(dseed, vec2(12.9898, 78.233))) * 43758.5453);
 		float r2 = fract(sin(dot(dseed + 1.7, vec2(12.9898, 78.233))) * 43758.5453);

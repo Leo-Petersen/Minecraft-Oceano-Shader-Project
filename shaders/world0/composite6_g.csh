@@ -1,4 +1,4 @@
 #version 430 compatibility
 
 #define OVERWORLD
-#include "/program/composite5_d.csh"
+#include "/program/composite6_g.csh"

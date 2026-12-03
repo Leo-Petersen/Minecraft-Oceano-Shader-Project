@@ -35,7 +35,9 @@ option.sunStrength=Sun Intensity
 option.min_skyLightMap=Minimum Sky Light
     option.min_skyLightMap.comment=Lowest sky lightmap value; raises the darkest indoor/night ambient floor.
 option.filterStr=Shadow Filter Strength
-    option.filterStr.comment=Strength of the lighting denoise filter. Higher removes more noise but softens detail.
+    option.filterStr.comment=Strength of the lighting denoise filter. Higher removes more noise but softens detail. With Contact Hardening on, this is the size of the sun. Higher = softer shadows further from the caster.
+option.shadowPCSS=Contact Hardening
+    option.shadowPCSS.comment=Shadows are sharp where an object touches the ground and softer further away.
 option.ambientStr=Ambient Strength
 option.distAmbient=Distant Ambient Strength
 
@@ -85,6 +87,12 @@ option.caveFogStrength=Cave Fog Strength
     screen.VolumetricLight=Volumetric Light
         option.volumetricLight=Volumetric Light
         option.volumetricLight.comment=Enables raymarched god rays / light shafts.
+        option.cloudRays=Cloud Rays
+            option.cloudRays.comment=Light flowing between the clouds out to a long distance. Needs Volumetric Clouds and Cloud Shadows.
+        option.cloudRayStrength=Cloud Ray Brightness
+            option.cloudRayStrength.comment=Brightness of the lit air between clouds.
+        option.cloudRayShadow=Cloud Ray Shadow
+            option.cloudRayShadow.comment=How much the air under the clouds darkens the distant haze.
         option.volumetricFogQuality=Quality
             option.volumetricFogQuality.comment=Raymarch step count for volumetric fog and light. Higher is smoother but costs performance.
         option.FogAltitude=Fog Altitude
@@ -108,6 +116,10 @@ option.caveFogStrength=Cave Fog Strength
             option.cloudReflSteps.comment=Raymarch steps used when clouds are drawn in reflections.
         option.fakeCloudShadows=Fake Cloud Shadows
             option.fakeCloudShadows.comment=Cheap noise based cloud shadows on Distant Horizons terrain. (They don't follow the real clouds)
+        option.cloudShadows=Cloud Shadows
+            option.cloudShadows.comment=Shadows from the volumetric clouds on terrain, water and the volumetric light. Replaces the fake cloud shadows.
+        option.cloudShadowStrength=Cloud Shadow Strength
+            option.cloudShadowStrength.comment=How much sunlight the clouds block.
 
         # Shape & Coverage #
         screen.CloudShape=Shape & Coverage

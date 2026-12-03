@@ -82,6 +82,7 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/caustics.glsl"
 #include "/lib/fog.glsl"
 #include "/lib/waterFog.glsl"
+#include "/lib/cloudShadow.glsl"
 #ifdef volumetricLight
 uniform float viewWidth;
 uniform float viewHeight;
@@ -111,6 +112,11 @@ void main() {
 	float ShadowVisibility = 1.0;
 	if (iswater == 1.0 || isglass == 1.0 || isslime == 1.0){
 		  ShadowVisibility = shadowSample(worldPos).r * transitionFade;
+		#ifdef realCloudShadows
+		  // clouds shade the sun glint too
+		  vcWxInit();
+		  ShadowVisibility *= vcCloudShadow(worldPos + cameraPosition, normalize(mat3(gbufferModelViewInverse) * shadowLightPosition), 2);
+		#endif
 	}
 
 	////Calculate sun////

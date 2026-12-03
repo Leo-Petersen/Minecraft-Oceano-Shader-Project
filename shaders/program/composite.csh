@@ -29,12 +29,13 @@ uniform float frameTimeCounter;
 uniform int frameCounter;
 uniform int isEyeInWater;
 
-layout(rg16f) writeonly uniform image2D fog_img;
+layout(rgba16f) writeonly uniform image2D fog_img;
 
 #ifdef volumetricLight
 #include "/lib/time.glsl"
 const vec3 viewVector = vec3(0.0, 0.0, 1.0);
 #include "/lib/waterBump.glsl"
+#include "/lib/cloudShadow.glsl"
 #define VOLFOG_MARCH
 #include "/lib/volFog.glsl"
 #endif
@@ -49,11 +50,6 @@ void main() {
     ivec2 src    = min(lp * 2 + 1, ivec2(viewWidth, viewHeight) - 1);
     float sceneZ = volFogViewZ(src);   // 1e6 for sky
 
-    if (sceneZ >= 1e6) {
-        imageStore(fog_img, lp, vec4(0.0, 1.0, 0.0, 0.0));
-        return;
-    }
-
     // Interleaved gradient noise, shifted every frame for TAA
     vec2 noisePos = vec2(lp);
     #ifdef TAA
@@ -62,6 +58,9 @@ void main() {
     float dither = fract(52.9829189 * fract(dot(noisePos, vec2(0.06711056, 0.00583715))));
 
     vec2 uv = (vec2(src) + 0.5) / vec2(viewWidth, viewHeight);
-    imageStore(fog_img, lp, vec4(volFogMarch(uv, sceneZ, dither), 0.0, 0.0));
+    // sky only needs the cloud rays, the shadow map shafts there are never seen
+    vec2 shafts       = sceneZ >= 1e6 ? vec2(0.0, 1.0) : volFogMarch(uv, sceneZ, dither);
+    vec2 cloudRayData = volFogCloudRays(uv, sceneZ, dither);
+    imageStore(fog_img, lp, vec4(shafts, cloudRayData));
 #endif
 }

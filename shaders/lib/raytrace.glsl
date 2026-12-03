@@ -4,6 +4,7 @@ const float incrementFactor = 1.5;  // Increment factor at each step
 const int maxRefinements = 5;       // Maximum number of refinements
 const int numSamples = 25;          // Number of samples
 
+float rtJitter = 1.0;   // scales the step length per pixel
 vec3 normalizedVec3(vec4 pos) {
     return pos.xyz / pos.w;
 }
@@ -60,7 +61,7 @@ vec4 raytrace(vec3 skyColor, vec3 fragmentPos, vec3 normal, float fresnelView) {
     vec4 color = vec4(skyColor, 1.0);
 
     vec3 reflectionVector = normalize(reflect(normalize(fragmentPos), normalize(normal)));
-    vec3 stepVector = stepSize * reflectionVector;
+    vec3 stepVector = stepSize * rtJitter * reflectionVector;
     vec3 oldPosition = fragmentPos;
     fragmentPos += stepVector;
 
@@ -110,7 +111,7 @@ vec4 raytrace(vec3 skyColor, vec3 fragmentPos, vec3 normal, float fresnelView, o
     hitViewPos = vec3(0.0);
 
     vec3 reflectionVector = normalize(reflect(normalize(fragmentPos), normalize(normal)));
-    vec3 stepVector = stepSize * reflectionVector;
+    vec3 stepVector = stepSize * rtJitter * reflectionVector;
     vec3 oldPosition = fragmentPos;
     fragmentPos += stepVector;
 
@@ -160,7 +161,7 @@ vec4 raytracePuddles(vec3 skyColor, vec3 fragmentPos, vec3 normal, float fresnel
     vec4 color = vec4(skyColor, 1.0);
     
     vec3 reflectionVector = normalize(reflect(normalize(fragmentPos), normalize(normal)));
-    vec3 stepVector = stepSize * reflectionVector;
+    vec3 stepVector = stepSize * rtJitter * reflectionVector;
     vec3 oldPosition = fragmentPos;
     fragmentPos += stepVector;
     int stepCount = 0;

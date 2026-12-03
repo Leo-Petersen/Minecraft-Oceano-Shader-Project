@@ -74,7 +74,10 @@ ivec2 vcCheckerOffset(int i) { return vcCheckerTable[i]; }
 #include "/lib/cloudCoverage.glsl"
 
 // coverage map from prepare4.csh, r = coverage, g = height development (0 short, 1 tall)
+#ifndef cloudCovSamplerDeclared
+#define cloudCovSamplerDeclared
 uniform sampler2D cloudCovSampler;
+#endif
 
 // height for the current column
 #define vcVariedTop (vcBase + (vcTopCu - vcBase) * vcHeightFac)
@@ -153,22 +156,7 @@ float vcHeightFac = 1.0;
 bool vcCheapLight = false;
 float vcReflectTrans = 1.0;
 
-float vcEnvelope(float coverage, float relH) {
-	float up = max(relH - cloudBaseFlat, 0.0);
-	float env = coverage * coverage * (cloudThickness * vcWxThick) - up * up * up * cloudTopFall;
-
-	env *= smoothstep(0.0, cloudBaseFlat, relH);
-
-	if (rainStrength > 0.001) {
-		float slab = coverage
-		           * smoothstep(0.00, 0.28, relH)
-		           * (1.0 - smoothstep(0.55, 1.0, relH));
-			  slab *= 0.7 + 0.6 * coverage;  
-		env = mix(env, slab * 1.7, rainStrength * 0.70);
-	}
-
-	return env;
-}
+// vcEnvelope lives in cloudCoverage.glsl, the cloud shadows use it too
 
 float vcDensity(vec3 wpos) {
 	vec2  cm = vcCovAt(wpos);   // saves ~6 noise fetches and the warp trig per sample!
@@ -381,6 +369,9 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	// only fade where the planet itself blocks the view
 	float groundDip = -sqrt(2.0 * max(camY, 1.0) / cloudPlanetRadius);
 	float horizon = smoothstep(groundDip - 0.01, groundDip + 0.01, dy);
+	// from below, fade out the same way the sky fades into its flat horizon colour, otherwise grey clouds sit over it
+	float skyHorizonFade = smoothstep(0.0, 0.04, dy);
+	horizon *= mix(skyHorizonFade, 1.0, smoothstep(vcBase - 50.0, vcBase, camY));
 	if (horizon <= 0.001) return vec4(backScatter, backTrans);
 
 	float cosT  = dot(worldDir, sunDir);

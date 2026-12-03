@@ -86,6 +86,7 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/caustics.glsl"
 #include "/lib/dh.glsl"
 #include "/lib/lightningFlash.glsl"
+#include "/lib/cloudShadow.glsl"
 
 const vec3 voxelVolumeSize = vec3(voxelVolumeRes, voxelVolumeRes * 0.5, voxelVolumeRes);
 
@@ -192,6 +193,14 @@ void main() {
     vec3 worldNormal = mat3(gbufferModelViewInverse) * normal;
     float NdotL = max(dot(normal, normalize(shadowLightPosition)), 0.0);
 
+    // Plants are thin panels, offset the shadow sample toward the sun on both sides of the panel
+    bool  isPlant      = material > 0.025 && material < 0.04;
+    float shadowNdotL  = isPlant ? abs(dot(normal, normalize(shadowLightPosition))) : NdotL;
+    vec3  shadowNormal = (isPlant && dot(normal, shadowLightPosition) < 0.0) ? -worldNormal : worldNormal;
+    // shadow.vsh pushes plants and leaves toward the sun (0.0001 in shadow depth, ~0.15 blocks) so grass still shadows the ground
+    bool  isFoliage    = isPlant || (material > 0.005 && material < 0.015);   // plants + leaves
+    float foliagePush  = isFoliage ? 0.0001 : 0.0;
+
     vec3 pomShadowOffset = vec3(0.0);
     vec3 pomDpx = dFdx(worldPos), pomDpy = dFdy(worldPos);   // outside any branch
     #ifdef Parallax
@@ -226,13 +235,19 @@ void main() {
         #endif
         shadowBasePos = snapShadowPos(snapSrcPos + pomShadowOffset);
     #endif
-    vec3 shadowWorldPos = shadowBasePos + worldNormal * 0.04 * (1.0 - NdotL);
+    #if defined shadowPCSS && !defined PixelLockedShadows
+        // normal offset in shadow texels, a texel is ~0.04 blocks at your feet but ~0.14 at 128 blocks out
+        float shadowTexelBlocks = 2.0 / (float(shadowMapResolution) * shadowProjection[0][0] * distort(ShadowSpace(shadowBasePos).xy));
+        vec3 shadowWorldPos = shadowBasePos + shadowNormal * shadowTexelBlocks * mix(0.5, 1.5, 1.0 - shadowNdotL);
+    #else
+        vec3 shadowWorldPos = shadowBasePos + shadowNormal * 0.04 * (1.0 - shadowNdotL);
+    #endif
 
     float distNorm = 120.0;
     #ifdef DISTANT_HORIZONS
         distNorm = max(120.0, dhRenderDistance * 0.5);
     #endif
-    #ifdef fakeCloudShadows
+    #if defined fakeCloudShadows && !defined realCloudShadows
     float clouddistFactor = length(worldPos.xz) / far;
           clouddistFactor = pow(clouddistFactor, 2.2);
           clouddistFactor = 1.0 - exp(-0.24 * clouddistFactor);
@@ -359,14 +374,13 @@ void main() {
 
     //// Setup Shadow Filter ////
     vec4 shadowCoord = ShadowSpace(shadowWorldPos);
-    shadowCoord.xy *= distort(shadowCoord.xy);
+    float shadowDistort = distort(shadowCoord.xy);
+    shadowCoord.xy *= shadowDistort;
     shadowCoord.z /= 6.0;
 
-    float shadowCoverage = 1.0;
-    #ifdef DISTANT_HORIZONS
-        float shadowEdge = shadowDistance - 8.0;    // fade a bit before the hard edge
-        shadowCoverage = 1.0 - smoothstep(shadowEdge - 12.0, shadowEdge, length(worldPos.xz));
-    #endif
+    // fade a bit before the hard edge, without DH too so a lower shadow distance doesn't end in a hard line
+    float shadowEdge = shadowDistance - 8.0;
+    float shadowCoverage = 1.0 - smoothstep(shadowEdge - 12.0, shadowEdge, length(worldPos.xz));
 
     vec3 SampleCoords = shadowCoord.xyz * 0.5 + 0.5;
 
@@ -399,7 +413,7 @@ void main() {
         float dhSh = 0.0;
         if (Diffuse > 0.001) {
             dhSh = GetDHShadow(viewPos.xyz, normalize(shadowLightPosition), IGN);
-            #ifdef fakeCloudShadows
+            #if defined fakeCloudShadows && !defined realCloudShadows
             dhSh *= fakeCloudShadow(worldPos, clouddistFactor);
             #endif
         }
@@ -419,9 +433,51 @@ void main() {
 
         vec2 dir = vec2(cosAngle, sinAngle);
 
-        float shadowBias = getShadowBias(SampleCoords);
+        float shadowBias = getShadowBias(SampleCoords) + foliagePush;
         float waterLightPath = -2.0;
 
+        // faces pointing away from the sun get no direct light, so skip the shadow map (far grass gets its Diffuse forced up later, keep it)
+        // past the shadow map edge the result gets thrown away anyway, skip it too
+        bool shadowFiltered = (Diffuse > 0.001 || (material > 0.025 && material < 0.04)) && shadowCoverage > 0.0;
+
+        #if defined shadowPCSS && !defined PixelLockedShadows
+        //// Contact Hardening (PCSS) ////
+        if (shadowFiltered) {
+            float blocksPerDepth = 12.0 / abs(shadowProjection[2][2]);        // shadow depth to blocks
+            float uvPerBlock     = 0.5 * shadowProjection[0][0] * shadowDistort;
+            float texelUV        = 1.0 / float(shadowMapResolution);
+            float lightSize      = 0.05 * filterStr * (1.0 + rainT * 1.2);   // penumbra width per block from the caster
+            float maxRadiusUV    = 6.0 * texelUV;                            // cap it, wider gets noisy with few samples
+            float tanL           = min(sqrt(max(1.0 - shadowNdotL * shadowNdotL, 0.0)) / max(shadowNdotL, 0.05), 2.0);
+
+            // Blocker search, center + 3 taps. shadowcolor1.g has the depth of every caster
+            float searchUV     = clamp(16.0 * lightSize * uvPerBlock, texelUV, maxRadiusUV);
+            float searchBias   = (0.05 + searchUV / uvPerBlock * tanL) / blocksPerDepth + foliagePush;  // don't count the receiver's own surface
+            float blockerSum   = 0.0;
+            float blockerCount = 0.0;
+            bool  sawWater     = false;
+            vec2  sDir         = vec2(cosAngle, sinAngle);
+            for (int i = 0; i < 4; i++) {
+                vec2 caster = textureLod(shadowcolor1, SampleCoords.xy + (i == 0 ? vec2(0.0) : sDir * searchUV), 0.0).rg;
+                if (caster.r > 0.5) sawWater = true;   // water is handled by the transmittance path
+                else if (caster.g < SampleCoords.z - searchBias) { blockerSum += caster.g; blockerCount += 1.0; }
+                if (i > 0) sDir = vec2(sDir.x * -0.5 - sDir.y * 0.8660254, sDir.x * 0.8660254 + sDir.y * -0.5);  // 120 degrees
+            }
+
+            if (blockerCount < 0.5 && !sawWater) {
+                // nothing between this point and the sun, skip the filter
+                shadowFiltered = false;
+                ShadowAccum = sunlightCol * float(lightingQuality);
+            } else {
+                float blockerDist = blockerCount > 0.5 ? (SampleCoords.z - blockerSum / blockerCount) * blocksPerDepth : 0.0;
+                filterSize = clamp(blockerDist * lightSize * uvPerBlock, texelUV, maxRadiusUV);
+                // bias grows with the filter so wide penumbras don't self shadow
+                shadowBias = (0.03 + (shadowTexelBlocks + filterSize / uvPerBlock) * tanL * 0.5) / blocksPerDepth + foliagePush;
+            }
+        }
+        #endif
+
+        if (shadowFiltered)
         for (int i = 0; i < lightingQuality; i++) {
             float radius = sqrt((float(i) + 0.5) / float(lightingQuality));
             vec2 offset = dir * radius;
@@ -447,12 +503,13 @@ void main() {
 
         ShadowAccum /= float(lightingQuality);
         ShadowAccum *= parallaxShadow;
+
         #ifdef DISTANT_HORIZONS
         if (shadowCoverage < 0.999) {
             float dhSh = 0.0;
             if (Diffuse > 0.001) {
                 dhSh = GetDHShadow(viewPos.xyz, normalize(shadowLightPosition), IGN);
-                #ifdef fakeCloudShadows
+                #if defined fakeCloudShadows && !defined realCloudShadows
                 dhSh *= fakeCloudShadow(worldPos, clouddistFactor);
                 #endif
             }
@@ -474,6 +531,17 @@ void main() {
     #ifdef shadowMap
         // Held items, unshadowed
         // if (isHand) ShadowAccum = sunlightCol * parallaxShadow;
+    #endif
+
+    // Real cloud shadows, before shadowLum so the shadowed ground gets the shadow tint too. SSS uses it as well
+    float cloudShade = 1.0;
+    #ifdef realCloudShadows
+        if (dot(ShadowAccum, vec3(1.0)) > 0.0 || sssAmount > 0.01) {
+            vcWxInit();
+            vec3 cloudLightDir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
+            cloudShade = vcCloudShadow(worldPos + cameraPosition, cloudLightDir, 4);
+        }
+        ShadowAccum *= cloudShade;
     #endif
 
     float shadowLum = dot(ShadowAccum, vec3(0.2126, 0.7152, 0.0722));
@@ -629,7 +697,7 @@ void main() {
                 }
                 #endif
 
-                finalShadow += sssContribution * lightStrength * undergroundFix;
+                finalShadow += sssContribution * lightStrength * undergroundFix * cloudShade;
             }
             #endif
         #endif

@@ -102,7 +102,7 @@ vec3 atmSunHueAdapt = mix(atmSunHue, vec3(1.0), sunChroma * sunAdapt);
 vec3 atmDayLight = atmSunHueAdapt * atmSunDayLevel;
 
 float atmMoonLum = mix(0.42, 1.0, smoothstep(-0.08, -0.22, atmSunTrue.y));
-vec3 atmMoonLight = vec3(40, 70, 115)/255 * atmMoonLum * 0.8;
+vec3 atmMoonLight = vec3(51, 69, 96)/255 * atmMoonLum * 0.8;   // was (40, 70, 115), same brightness but less blue since Purkinje adds blue too
 
 vec3 sunlightClear = atmDayLight * atmDN + atmMoonLight * atmMoon;
 vec3 sunlightCol = mix(sunlightClear, rainAmbient, rainT);

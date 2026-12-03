@@ -108,6 +108,11 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/caveFog.glsl"
 #include "/lib/waterMedium.glsl"
 #include "/lib/clouds.glsl"
+#include "/lib/cloudShadow.glsl"
+#if defined volumetricLight && defined realCloudShadows && defined cloudRays
+#define VOLFOG_UPSAMPLE
+#include "/lib/volFog.glsl"
+#endif
 #include "/lib/dimensionSky.glsl"
 #include "/lib/lightningFlash.glsl"
 #include "/lib/nightSky.glsl"
@@ -273,6 +278,11 @@ void main() {
 		vec3 skyBoxCol = texture2D(colortex9, texcoord).rgb;
 	#endif
 
+	// SSR jitter, step length varies +-25% per pixel and per frame
+	#ifdef TAA
+		rtJitter = 0.75 + 0.5 * fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameCounter & 63), vec2(0.06711056, 0.00583715))));
+	#endif
+
 	float vcDither = vcBayer8(gl_FragCoord.xy);
 	#ifdef TAA
 		vcDither = fract(vcDither + float(frameCounter & 15) * 0.0625);
@@ -348,8 +358,9 @@ void main() {
 		// Cloud reflections
 		vec3 reflSkyClouds = reflectedskyBoxCol;
 		#if defined(VolumetricClouds) && defined(cloudReflections)
-			if (isEyeInWater < 0.9 && fresnel > 0.10) {
-				reflSkyClouds = vcReflectClouds(reflectedskyBoxCol, reflWorldDir, vcDither, atmSunTrue.y);
+			// fade in over 0.08 to 0.13 instead of switching on at 0.10, that made a ring on the water
+			if (isEyeInWater < 0.9 && fresnel > 0.08) {
+				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectClouds(reflectedskyBoxCol, reflWorldDir, vcDither, atmSunTrue.y), smoothstep(0.08, 0.13, fresnel));
 			}
 		#endif
 		vec3 reflSky = mix(reflSkyClouds, skyBoxCol, rainStrength) * reflSkyAccess;
@@ -816,6 +827,18 @@ void main() {
 			}
 		}
 	#endif
+
+	//// Cloud Rays ////
+	// marched in composite.csh, after the atmosphere fog so the air under the clouds darkens the far haze too
+	#if defined volumetricLight && defined realCloudShadows && defined cloudRays
+		if (isEyeInWater < 0.9 && !isHand) {
+			vec4  cloudRayData = volFogUpsample(gl_FragCoord.xy);
+			float rayFade = transitionFade * (1.0 - rainStrength);
+			color.rgb *= 1.0 - clamp(cloudRayData.a * cloudRayShadow * rayFade, 0.0, 0.6);
+			color.rgb += sunCol * cloudRayData.b * (shaftStrength * cloudRayStrength * rayFade);
+		}
+	#endif
+
 	//// Lightning ////
 	#ifdef lightningFlashFx
 		if (!isSky(texcoord, Depth) && isEyeInWater < 0.9 && !isHand) {
