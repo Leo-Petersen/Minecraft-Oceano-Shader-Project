@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 #if !defined NETHER && !defined END
     #define sunShafts
 #endif
@@ -12,7 +13,7 @@ vec2 sunShaftScreen(out float gate) {
     vec2 sunScreen = clip.xy / clip.w * 0.5 + 0.5;
 
     vec3 sunWorld = normalize(mat3(gbufferModelViewInverse) * sunPosition);
-    float dayFade = smoothstep(-0.04, 0.16, sunWorld.y) * (1.0 - rainStrength * 0.7);
+    float dayFade = smoothstep(-0.04, 0.16, sunWorld.y) * (1.0 - wxRain * 0.7);
     float inFront = step(0.0, clip.w);
 
     vec2 d = abs(sunScreen - 0.5);

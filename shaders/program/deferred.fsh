@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 
 #include "/lib/voxel_settings.glsl"
 #include "/lib/settings.glsl"
@@ -38,8 +39,15 @@ uniform mat4 gbufferProjectionInverse;
 uniform mat4 gbufferModelView, gbufferModelViewInverse;
 uniform mat4 shadowModelView;
 uniform mat4 shadowProjection;
+uniform mat4 shadowProjectionInverse;
 
 uniform int frameCounter;
+#if defined shadowMap && defined BounceLight && defined BounceRSM && defined bounceTemporal && !defined NETHER && !defined END
+uniform sampler2D bncHistSampler;   // smoothed bounce terms, bounceTerms.glsl
+uniform mat4 gbufferPreviousModelView;
+uniform mat4 gbufferPreviousProjection;
+uniform vec3 previousCameraPosition;
+#endif
 uniform int isEyeInWater;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
@@ -55,6 +63,15 @@ uniform float darknessLightFactor;
 uniform float viewHeight, viewWidth;
 uniform float aspectRatio;
 uniform float wetness;
+#if !defined NETHER && !defined END
+#ifndef AM_SAMPLER_DECLARED
+#define AM_SAMPLER_DECLARED
+uniform sampler2D amSampler;   // texel 6 r = can it rain in this biome
+#endif
+#define biomeWetness (wetness * texelFetch(amSampler, ivec2(6, 0), 0).r)
+#else
+#define biomeWetness wetness
+#endif
 uniform float PI;
 
 uniform vec3 shadowLightPosition;
@@ -87,6 +104,10 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/dh.glsl"
 #include "/lib/lightningFlash.glsl"
 #include "/lib/cloudShadow.glsl"
+#include "/lib/gtao.glsl"
+#if defined skyAmbient && !defined NETHER && !defined END
+#include "/lib/skyAmbient.glsl"
+#endif
 
 const vec3 voxelVolumeSize = vec3(voxelVolumeRes, voxelVolumeRes * 0.5, voxelVolumeRes);
 
@@ -124,6 +145,10 @@ float causticTimeFactor =  0.6 * (time[0]) +
                            0.6 * (time[4]) +
                            0.7 * (time[5]);
 
+#if defined shadowMap && defined BounceLight && defined BounceRSM && defined bounceTemporal && !defined NETHER && !defined END
+#include "/lib/bounceTerms.glsl"
+#endif
+
 void main() {
     // Early out for sky pixels
     if (isSky(texcoord, Depth)) {
@@ -160,7 +185,7 @@ void main() {
 
     // Beacon beams and lightning
     if (material > 0.92 && material < 0.94) {
-        color *= mix(torchFactor, 1.0, rainStrength * 0.6);
+        color *= mix(torchFactor, 1.0, wxRain * 0.6);
         #ifdef materialReflections
         /* DRAWBUFFERS:04 */
         gl_FragData[0] = vec4(color, 1.0);
@@ -193,11 +218,11 @@ void main() {
     vec3 worldNormal = mat3(gbufferModelViewInverse) * normal;
     float NdotL = max(dot(normal, normalize(shadowLightPosition)), 0.0);
 
-    // Plants are thin panels, offset the shadow sample toward the sun on both sides of the panel
+    // plants are thin panels, offset the shadow sample toward the sun on both sides
     bool  isPlant      = material > 0.025 && material < 0.04;
     float shadowNdotL  = isPlant ? abs(dot(normal, normalize(shadowLightPosition))) : NdotL;
     vec3  shadowNormal = (isPlant && dot(normal, shadowLightPosition) < 0.0) ? -worldNormal : worldNormal;
-    // shadow.vsh pushes plants and leaves toward the sun (0.0001 in shadow depth, ~0.15 blocks) so grass still shadows the ground
+    // shadow.vsh pushes plants and leaves toward the sun (~0.15 blocks) so grass still shadows the ground
     bool  isFoliage    = isPlant || (material > 0.005 && material < 0.015);   // plants + leaves
     float foliagePush  = isFoliage ? 0.0001 : 0.0;
 
@@ -276,11 +301,9 @@ void main() {
     //// Calculate LightMap Colour and Values ////
     float ao = 1.0;
     #ifdef AO
-        ao = ambientOcclusion(depthtex1);
+        // GTAO, not on DH terrain, it flashed there
+        if (Depth >= 0.56 && !fromDH) ao = gtao(texcoord, viewPos.xyz, normal, false);
         ao = pow(ao, aoStrength);
-    #endif
-    #ifdef DISTANT_HORIZONS
-        if (fromDH) ao = 1.0;
     #endif
    
     float heldLightValue = max(float(heldBlockLightValue), float(heldBlockLightValue2));
@@ -533,11 +556,10 @@ void main() {
         // if (isHand) ShadowAccum = sunlightCol * parallaxShadow;
     #endif
 
-    // Real cloud shadows, before shadowLum so the shadowed ground gets the shadow tint too. SSS uses it as well
+    // real cloud shadows, before shadowLum so shadowed ground gets the tint, SSS uses it too
     float cloudShade = 1.0;
     #ifdef realCloudShadows
         if (dot(ShadowAccum, vec3(1.0)) > 0.0 || sssAmount > 0.01) {
-            vcWxInit();
             vec3 cloudLightDir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
             cloudShade = vcCloudShadow(worldPos + cameraPosition, cloudLightDir, 4);
         }
@@ -549,7 +571,120 @@ void main() {
 
 
     //// Process Flux / Bounce Light ////
-    #ifdef shadowMap
+    float bounceAmount = 1.0;   // lit surfaces facing this spot, scales the bounce
+    float canopyOpen   = 1.0;   // 1 = open sky above, 0 = canopy / overhang
+    #if defined shadowMap && defined BounceLight && defined BounceRSM && defined bounceTemporal && !defined NETHER && !defined END
+    {
+        // smoothed bounce terms from last frame, reprojected, 4 nearest texels at the right depth
+        float bm0   = 1.0 - smoothstep(0.0, 0.25, shadowLum * max(Diffuse, 0.0) * lowSunDirect);
+        float shade = smoothstep(0.0, 0.1, bm0 * bm0 * lightSwapFade);
+        if (!fromDH && !isHand && Depth >= 0.56 && shade > 0.0) {   // not the held item
+            vec3  prevView = (gbufferPreviousModelView * vec4(worldPos + cameraPosition - previousCameraPosition, 1.0)).xyz;
+            vec4  prevClip = gbufferPreviousProjection * vec4(prevView, 1.0);
+            vec2  prevUV   = prevClip.xy / prevClip.w * 0.5 + 0.5;
+            float expZ     = -prevView.z;
+            ivec2 bs = bncSize();
+            vec2  hf = clamp(prevUV, vec2(0.0), vec2(1.0)) * vec2(bs) - 0.5;
+            ivec2 hb = ivec2(floor(hf));
+            vec2  hw = hf - vec2(hb);
+            vec3  sF = vec3(0.0); float sR = 0.0, sC = 0.0, sW = 0.0;
+            for (int i = 0; i < 4; i++) {
+                ivec2 o = ivec2(i & 1, i >> 1);
+                vec4  v = texelFetch(bncHistSampler, clamp(hb + o, ivec2(0), bs - 1), 0);
+                if (v.a <= 0.0 || any(isnan(v))) continue;
+                float wb = (o.x == 1 ? hw.x : 1.0 - hw.x) * (o.y == 1 ? hw.y : 1.0 - hw.y) + 0.02;
+                float w  = wb / (0.02 + abs(v.a - expZ) / max(expZ, 0.1));
+                vec3 f; float r, c;
+                bncUnpack(v, f, r, c);
+                sF += f * w; sR += r * w; sC += c * w; sW += w;
+            }
+            // no on-screen test, newly visible parts take the nearest edge values
+            if (sW > 0.0) {
+                sF /= sW; sR /= sW; sC /= sW;
+                flux = mix(vec3(1.0), sF, shade);
+                // only adds, faces that catch bounced light get extra
+                bounceAmount = 1.0 + bounceRealism * 0.6 * sR * shade;
+                // less sky light under a canopy
+                canopyOpen = 1.0 - canopyShade * clamp(sC, 0.0, 1.0) * shade;
+            }
+        }
+    }
+    #elif defined shadowMap && defined BounceLight && defined BounceRSM
+    {
+        // colour of the sunlit blocks around this spot, only the ones really near it in 3D
+        // read from a point just in front of the face so every face of a block sees the same surroundings
+        vec3  pW  = worldPos + mat3(gbufferModelViewInverse) * normal * 0.75;
+        vec3  pS  = (shadowModelView * vec4(pW, 1.0)).xyz;   // that point, shadow view
+        vec2  pc  = (shadowProjection * vec4(pS, 1.0)).xy;   // undistorted clip
+        // not on DH terrain, only in shade, lit surfaces skip the search
+        float bm0 = 1.0 - smoothstep(0.0, 0.25, shadowLum * max(Diffuse, 0.0) * lowSunDirect);
+        bool  inMap = all(lessThan(abs(pc), vec2(0.97))) && !fromDH && bm0 * bm0 * lightSwapFade > 0.01;   // else the even bounce
+        float R   = bounceRadius;
+        float rClip = R * shadowProjection[0][0];
+        vec3  cSum = vec3(0.0);
+        float wSum = 0.0, gSum = 0.0;
+        vec3  nS  = normalize(mat3(shadowModelView) * (mat3(gbufferModelViewInverse) * normal));   // this face
+        // shared over each 2x2, every pixel takes a quarter of the samples and they swap through derivatives
+        const int perPx = (bounceSamples + 3) / 4;
+        const int nAll  = perPx * 4;
+        ivec2 fq  = ivec2(gl_FragCoord.xy);
+        int   qi  = (fq.x & 1) + 2 * (fq.y & 1);   // place in the 2x2
+        vec2  qc  = vec2(fq >> 1) + 5.588238 * float(frameCounter & 63);   // one noise per 2x2
+        float qn  = fract(52.9829189 * fract(dot(qc, vec2(0.06711056, 0.00583715))));
+        float ang = qn * 6.2831853;
+        const float golden = 2.39996323;
+        float nTaken = 0.0, nCovered = 0.0;
+        for (int k = 0; k < perPx; k++) {
+            if (!inMap) break;
+            int   i   = k * 4 + qi;
+            float a   = ang + float(i) * golden;
+            float u   = (float(i) + fract(qn * 7.31 + 0.5)) / float(nAll);
+            nTaken += 1.0;
+            vec2  off = vec2(cos(a), sin(a)) * sqrt(u) * rClip;   // even over the disk
+            vec2  q   = pc + off;
+            vec2  qd  = q * distort(q) * 0.5 + 0.5;   // distorted lookup
+            if (any(lessThan(qd, vec2(0.0))) || any(greaterThan(qd, vec2(1.0)))) continue;
+            vec2  sc1 = texture2D(shadowcolor1, qd).rg;
+            vec3  vS  = (shadowProjectionInverse * vec4(q, (sc1.g * 2.0 - 1.0) * 6.0, 1.0)).xyz;
+            // canopy, the first thing the sun hits is well above this spot
+            nCovered += step(2.0, vS.z - pS.z);
+            if (sc1.r > 0.5) continue;   // water
+            float dist = length(vS - pS);
+            float w   = 1.0 - (dist * dist) / (R * R);   // broad falloff, no single block dominates
+            if (w <= 0.0) continue;   // far above or below
+            // does light from there reach this face, it faces it and the sunlit surface sends light back toward the sun's side
+            vec3  dn  = (pS - vS) / max(dist, 1e-3);
+            float g   = max(dn.z, 0.0) * max(dot(nS, -dn), 0.0) / (1.0 + dist * dist * 0.25);
+            vec3  col = texture2D(shadowcolor0, qd).rgb;
+            cSum += col * w * (0.2 + 40.0 * g);   // colour mostly from what this face looks at
+            wSum += w;
+            gSum += w * g;
+        }
+        // gather the 2x2 through derivatives, check for junk from sky pixels
+        {
+            vec4  vA = vec4(cSum, wSum), vB = vec4(gSum, nTaken, nCovered, 0.0);
+            float sx = ((fq.x & 1) == 0) ? 1.0 : -1.0, sy = ((fq.y & 1) == 0) ? 1.0 : -1.0;
+            vec4  xA = vA + dFdx(vA) * sx, xB = vB + dFdx(vB) * sx;
+            vec4  yA = vA + dFdy(vA) * sy, yB = vB + dFdy(vB) * sy;
+            vec4  dA = xA + dFdy(xA) * sy, dB = xB + dFdy(xB) * sy;
+            #define lwOk(A, B) (all(greaterThanEqual(A, vec4(-1e-4))) && B.x >= -1e-4 && B.y >= -1e-3 && B.y <= float(perPx) + 1e-3 && !any(isnan(A)) && !isnan(B.x))
+            if (lwOk(xA, xB)) { vA += max(xA, 0.0); vB += max(xB, 0.0); }
+            if (lwOk(yA, yB)) { vA += max(yA, 0.0); vB += max(yB, 0.0); }
+            if (lwOk(dA, dB)) { vA += max(dA, 0.0); vB += max(dB, 0.0); }
+            #undef lwOk
+            cSum = vA.rgb; wSum = vA.a; gSum = vB.x; nTaken = vB.y; nCovered = clamp(vB.z, 0.0, vB.y);
+        }
+        float lumC = dot(cSum, vec3(0.2126, 0.7152, 0.0722));
+        // neutral when no sunlit block is near
+        flux = (wSum > 0.0 && lumC > 1e-5) ? mix(vec3(1.0), cSum / lumC, clamp(wSum * 12.0 / max(nTaken, 1.0), 0.0, 1.0)) : vec3(1.0);
+        // bounced light reaching this face, 1 = shaded wall next to sunlit ground
+        float received = clamp(gSum / (max(nTaken, 1.0) * 0.012), 0.0, 2.0);
+        // only adds, shade keeps the full even bounce
+        bounceAmount = inMap ? 1.0 + bounceRealism * 0.6 * received : 1.0;
+        // less sky light under a closed canopy, forest floors darker than clearings
+        canopyOpen = inMap ? 1.0 - canopyShade * clamp(nCovered / max(nTaken, 1.0), 0.0, 1.0) : 1.0;
+    }
+    #elif defined shadowMap
         #ifdef BounceLight
             vec3 c = vec3(0.0);
             float ang = fract(sin(dot(SampleCoords.xy, vec2(12.9898, 78.233))) * 43758.5) * 6.2831;
@@ -575,9 +710,24 @@ void main() {
         if (Depth < 0.56) flux /= dot(lumaWeights, flux) + rainStrength * 0.5;
     #endif
 
+    // sky ambient for this surface, shadowCol coloured by the real sky
+    #if defined skyAmbient && !defined NETHER && !defined END
+    vec3 ambSkyCol = mix(skyAmbientColor(mat3(gbufferModelViewInverse) * normal, shadowClear), rainAmbient * 0.90, rainT);
+    #ifdef vibrantLook
+    // Vibrant Look, keep the sky blue in the shade, not under rain
+    {
+        float aL = dot(ambSkyCol, vec3(0.2126, 0.7152, 0.0722));
+        ambSkyCol = max(mix(vec3(aL), ambSkyCol, mix(1.45, 1.0, rainT)), 0.0);
+    }
+    #endif
+    #else
+    vec3 ambSkyCol = shadowCol;
+    #endif
+
+    // bounce keeps its own colour balance against shadowCol
     vec3 bounceLight = backLight(flux);
     bounceLight = mix(shadowCol, bounceLight, dot(lumaWeights, flux) + 0.5);
-    bounceLight *= 0.55 * BounceLightStr;
+    bounceLight *= 0.55 * BounceLightStr * bounceAmount;
 
     float bounceLum = dot(bounceLight, lumaWeights);
     #if defined NETHER || defined END
@@ -586,7 +736,7 @@ void main() {
         bounceLight = mix(bounceLight, vec3(bounceLum), time[5]);
 
         float bounceNight = smoothstep(-0.08, 0.0, atmSunTrue.y);
-        float bounceRain  = 1.0 - rainStrength;
+        float bounceRain  = 1.0 - wxRain;
         bounceLight *= bounceNight * bounceRain;
     #endif
 
@@ -627,6 +777,13 @@ void main() {
         bool directLit = lightStrength > 0.0;
         float beamHueFix  = sunElevation > 0.0 ? 1.0 - smoothstep(0.10, 0.25, sunElevation) : 0.0;
         vec3  beamTint    = mix(sunlightCol, vec3(dot(sunlightCol, vec3(0.2126, 0.7152, 0.0722))), beamHueFix);
+        #ifdef vibrantLook
+        // stronger, slightly warmer sun
+        {
+            float bL = dot(beamTint, vec3(0.2126, 0.7152, 0.0722));
+            beamTint = max(mix(vec3(bL), beamTint, 1.15), 0.0) * 1.22;
+        }
+        #endif
         vec3 directBeam = directLit ? beamTint * Diffuse * ShadowAccum * lightMap.t * lightStrength * max(0.14, rainDirect) : vec3(0.0);
              directBeam *= mix(1.0, 0.9, distFactor); // Reduce direct light on distant terrain to balance with fog and prevent harsh edges
 
@@ -639,10 +796,18 @@ void main() {
 
         // Ambient components
         float ambientShadowFactor = mix(0.5, shadowFactor, undergroundBlend);
-        vec3 flatAmbient   = pow(shadowCol, vec3(0.3)) * (1.0 - rainStrength * 0.2) * undergroundBlend;
-        vec3 shadowAmbient = shadowCol * 3.0 * invShadowAccum * (1.0 - rainStrength * 0.7) * undergroundBlend;
-        vec3 baseAmbient   = mix(flatAmbient, shadowAmbient, lightSwapFade);
-        vec3 bounceAmbient = ambientStrength * ambientCol * ambientShadowFactor * bounceMask;
+        vec3 flatAmbient   = pow(ambSkyCol, vec3(0.3)) * (1.0 - wxRain * 0.2) * undergroundBlend;
+        vec3 shadowAmbient = ambSkyCol * 3.0 * invShadowAccum * (1.0 - wxRain * 0.7) * undergroundBlend;
+        vec3 baseAmbient   = mix(flatAmbient, shadowAmbient, lightSwapFade) * canopyOpen;
+        vec3 bounceAmbient = ambientStrength * ambientCol * ambientShadowFactor * bounceMask * mix(1.0, canopyOpen, 0.5);
+        #ifdef vibrantLook
+        // more sky in the shade, bounce a little stronger and more colourful
+        baseAmbient *= 1.35;
+        {
+            float bL = dot(bounceAmbient, vec3(0.2126, 0.7152, 0.0722));
+            bounceAmbient = max(mix(vec3(bL), bounceAmbient, 1.25), 0.0) * 1.15;
+        }
+        #endif
 
         // Sky/moon ambient
         vec3 nightAmbient = ambientShadowColor * 2.0 * atmNight * undergroundBlend;
@@ -716,7 +881,7 @@ void main() {
 
         #ifdef materialReflections
         // same ambient at the shadowed level
-        vec3 shadowAmbientOpen = shadowCol * 3.0 * 0.4 * (1.0 - rainStrength * 0.7) * undergroundBlend;
+        vec3 shadowAmbientOpen = ambSkyCol * 3.0 * 0.4 * (1.0 - wxRain * 0.7) * undergroundBlend;
         vec3 ambientOpenDelta  = (lightSwapFade * (shadowAmbientOpen - shadowAmbient)
                                + ambientStrength * ambientCol * ambientShadowFactor * (lightSwapFade - bounceMask))
                                * 0.25 * pow(ao, 0.42) * textureAO;
@@ -789,7 +954,7 @@ void main() {
     vec3 envMiss = vec3(0.0);
     #if defined materialReflections && defined hardcodedMetals
     if (material > 0.0 && (specularMap.r > 0.0 || specularMap.g > 0.0)) {
-        LabMaterial pbr = decodeLabPBR(specularMap, albedoQ / 255.0, rawSkyLight, wetness);
+        LabMaterial pbr = decodeLabPBR(specularMap, albedoQ / 255.0, rawSkyLight, biomeWetness);
         vec3  Vv   = -normalize(viewPos.xyz);
         float NoVe = max(dot(normal, Vv), 1e-4);
         vec3  envE = specularAlbedo(pbr, NoVe);
@@ -809,9 +974,9 @@ void main() {
             vec3 skyDir = normalize(vec3(RWorld.x, max(RWorld.y, 0.02), RWorld.z));
             vec3 skyR   = atmSky(colortex15, vec2(viewWidth, viewHeight), skyDir, atmSunTrue);
                  skyR   = atmSkyFinish(skyR, skyDir, atmSunTrue, envMoonDir);
-                 skyR   = mix(skyR, skyBoxCol, rainStrength);
+
                  skyR  += lightningSky(skyDir);
-            vec3 skyAvg = mix(atmAmb, skyBoxCol, rainStrength);
+            vec3 skyAvg = mix(atmAmb, skyR, wxRain);
 
             skyAvg *= clamp(openAmbient / max(skyAvg, vec3(1e-4)), vec3(0.02), vec3(20.0));
 

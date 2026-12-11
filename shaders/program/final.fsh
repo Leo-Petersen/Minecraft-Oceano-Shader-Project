@@ -22,6 +22,12 @@ uniform float darknessLightFactor;
 uniform float centerDepthSmooth;
 
 uniform sampler2D colortex0; //.rgb = color
+#ifdef autoExposure
+#ifndef AM_SAMPLER_DECLARED
+#define AM_SAMPLER_DECLARED
+uniform sampler2D amSampler;   // am_img, texel 24 = exposure
+#endif
+#endif
 uniform sampler2D depthtex0;
 
 varying vec2 texcoord;
@@ -98,6 +104,10 @@ void main() {
 		 color = getDOF(color);
 	#endif
 
+	#ifdef autoExposure
+		color *= exp2(texelFetch(amSampler, ivec2(24, 0), 0).r);
+	#endif
+
 	// Saturation before the tonemap, doing it after was clipping bright colours (AgX has its own)
 	#if ToneMap != 5
 		color = max(luminance(color, saturation), 0.0);
@@ -121,6 +131,25 @@ void main() {
         color = applyPurkinjeShift(color, adaptationLum);
     #endif
 
+	#ifdef vibrantLook
+	// Vibrant Look grade, vibrance, split toning, gentle S-curve
+	{
+		const vec3 lw = vec3(0.2126, 0.7152, 0.0722);
+		vec3  c   = max(color, 0.0);
+		float L   = dot(c, lw);
+		float mx  = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
+		float sat = mx > 1e-4 ? (mx - mn) / mx : 0.0;
+		c = max(mix(vec3(L), c, 1.0 + 0.30 * (1.0 - sat)), 0.0);
+		float hw   = smoothstep(0.15, 0.80, L);
+		vec3  tint = mix(vec3(0.95, 1.0, 1.08), vec3(1.05, 1.0, 0.93), hw);
+		tint /= dot(tint, lw);
+		c *= mix(vec3(1.0), tint, 0.55);
+		vec3 s = c * c * (3.0 - 2.0 * c);
+		c = mix(c, s, 0.18 * step(c, vec3(1.0)));
+		color = c;
+	}
+	#endif
+
 	//Colour Temperature
 	#ifdef colorTemp
     	color *= colorTemperatureToRGB(colorTemperature);
@@ -131,7 +160,7 @@ void main() {
 			 color += noise;
 	#endif
 	
-	// TPDF dither, breaks up quantization in smooth dark gradients (night sky, fog)
+	// TPDF dither
 	{
 		vec2 dseed = gl_FragCoord.xy + frameTimeCounter * 17.0;
 		float r1 = fract(sin(dot(dseed, vec2(12.9898, 78.233))) * 43758.5453);

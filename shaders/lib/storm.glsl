@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 #ifndef stormGlslIncluded
 #define stormGlslIncluded
 
@@ -8,6 +9,6 @@ uniform float thunderStrength;
 #define stormIntensity 1.0
 #endif
 
-#define atmStorm (clamp(thunderStrength * rainStrength, 0.0, 1.0) * stormIntensity)
+#define atmStorm (clamp(thunderStrength * wxRain, 0.0, 1.0) * stormIntensity)
 
 #endif

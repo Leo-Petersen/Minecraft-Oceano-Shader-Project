@@ -5,37 +5,18 @@ float getLuminanceScotopic(vec3 color) {
 }
 
 // Apply Purkinje shift
+// rods take over in the dark, only dark pixels shift toward blue grey
 vec3 applyPurkinjeShift(vec3 color, float adaptationLuminance) {
-    
-    float scotopicThreshold = 0.008;  
-    float photopicThreshold = 0.15;  
-    
-    float scotopicBlend = 1.0 - smoothstep(scotopicThreshold, photopicThreshold, adaptationLuminance);
-    
-    if (scotopicBlend < 0.001) {
-        return color; // Bright enough, no shift needed
-    }
-    
-    // Get luminance value
-    float lumScotopic = getLuminanceScotopic(color);
-    
-    // Desaturation toward scotopic luminance
-    vec3 desaturated = vec3(lumScotopic);
-    
-    // Slight blue tint to represent the shifted sensitivity
-    vec3 scotopicTint = vec3(0.7, 0.85, 1.0);
-    vec3 scotopicColor = desaturated * scotopicTint;
-        // Apply wavelength-dependent dimming
-    vec3 wavelengthDim = vec3(0.5, 0.85, 1.1); // R loses most, B gains slightly
-    vec3 dimmedColor = color * mix(vec3(1.0), wavelengthDim, scotopicBlend * 0.7);
-    
-    float desatAmount = scotopicBlend * scotopicBlend; // Squared for more gradual color loss
-    vec3 result = mix(dimmedColor, scotopicColor, desatAmount * 0.10);
-    
-    float brightnessBoost = 1.0 + scotopicBlend * 0.3;
-    result *= brightnessBoost;
-    
-    return result;
+    float scotopicBlend = 1.0 - smoothstep(0.008, 0.15, adaptationLuminance);
+    if (scotopicBlend < 0.001) return color;
+
+    float pixLum = dot(color, vec3(0.2126, 0.7152, 0.0722));
+    float local  = 1.0 - smoothstep(0.02, 0.25, pixLum);
+    float b      = scotopicBlend * local;
+
+    vec3 rod = vec3(getLuminanceScotopic(color)) * vec3(0.78, 0.90, 1.0);
+    vec3 result = mix(color, rod, b * 0.55);
+    return result * (1.0 + b * 0.3);
 }
 
 vec3 ACES(vec3 color) {

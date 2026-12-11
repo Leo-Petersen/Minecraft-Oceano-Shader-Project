@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 
 #include "/lib/settings.glsl"
 
@@ -36,6 +37,10 @@ uniform vec3 skyColor;
 uniform vec3 cameraPosition;
 uniform vec3 shadowLightPosition;
 uniform vec3 sunPosition;
+uniform vec3 moonPosition;
+uniform sampler2D colortex15;   // sky-view LUT
+uniform float viewWidth;
+uniform float viewHeight;
 
 varying vec2 texcoord;
 
@@ -69,6 +74,7 @@ float Diffuse = max(0.0, dot(viewNormal, shadowLightPosition * 0.01));
 #include "/lib/dh.glsl"
 #include "/lib/time.glsl"
 #include "/lib/atmosphereLUT.glsl"
+#include "/lib/wxSky.glsl"
 vec3 atmSunDir = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
 vec3 atmSunTrue = normalize(mat3(gbufferModelViewInverse) * sunPosition);
 varying vec3 atmSunFrame;
@@ -84,8 +90,6 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/waterFog.glsl"
 #include "/lib/cloudShadow.glsl"
 #ifdef volumetricLight
-uniform float viewWidth;
-uniform float viewHeight;
 #define VOLFOG_COMPOSITE
 #include "/lib/volFog.glsl"
 #endif
@@ -113,8 +117,7 @@ void main() {
 	if (iswater == 1.0 || isglass == 1.0 || isslime == 1.0){
 		  ShadowVisibility = shadowSample(worldPos).r * transitionFade;
 		#ifdef realCloudShadows
-		  // clouds shade the sun glint too
-		  vcWxInit();
+		  // clouds shade the sun glint
 		  ShadowVisibility *= vcCloudShadow(worldPos + cameraPosition, normalize(mat3(gbufferModelViewInverse) * shadowLightPosition), 2);
 		#endif
 	}
@@ -133,23 +136,23 @@ void main() {
 	//Main sun//
     vec3 mainSun = pow(sunDist*0.02, 5.2) * sunCol;
 		 mainSun = 1.0 - exp( -mainSun );
-		 mainSun *= (1- rainStrength);
+		 mainSun *= (1- wxRain);
 		 mainSun *= 12.0;
 	//Sun Glare//
     vec3 sunGlare = pow(sunDist*0.07, 1.8) * sunCol;
 		 sunGlare = 1.0 - exp( -sunGlare ); 
-		 sunGlare *= (1-rainStrength * 0.35);
+		 sunGlare *= (1-wxRain * 0.35);
 		 sunGlare *= 2.0;
 	//Screen Glare//
 	#ifdef screenSunGlare
     vec3 screensunGlare = pow(sunDist*0.04, 2.2) * sunCol;
 		 screensunGlare = 1.0 - exp( -screensunGlare );
-		 screensunGlare *= (1-rainStrength);
+		 screensunGlare *= (1-wxRain);
 	#endif
 	//Atmosphere Glare//
     vec3 atmoGlare = pow(sunDist*2.2, 0.1) * sunCol;
 		 atmoGlare = 1.0 - exp( -atmoGlare );
-		 atmoGlare *= (1-rainStrength);
+		 atmoGlare *= (1-wxRain);
 
 	//Reflected sun//
 		float moonOnWater = float(dot(shadowLightPosition, sunPosition) < 0.0) * iswater;
@@ -161,7 +164,7 @@ void main() {
 		
 		float sparkle = pow(NdotH, mix(256.0, 1024.0, moonOnWater)) * mix(3.0, 12.0, moonOnWater);
 		//sparkle *= lightMap.t; // Covered by water shadow, not needed
-		sparkle *= (1.0 - rainStrength*0.94) * 1.5 * transitionFade * ShadowVisibility; // Reduce in rain
+		sparkle *= (1.0 - wxRain) * 1.5 * transitionFade * ShadowVisibility;   // Reduce in rain
 		vec3 reflectSun = sunCol * sparkle;
 
 		float packedWaveLight = texture2D(colortex3, texcoord).a;
@@ -192,17 +195,32 @@ void main() {
 	float discGate = max(sunAboveHorizon, atmMoon);
 	#ifdef screenSunGlare
 	float visibleSun = float(texture2D(depthtex1, lightPos + 0.5).r >= 1.0);
-	vec3 finalGlare = (screensunGlare) * sunStr * (1.0 - ((time2[1].y)*rainStrength)) * transitionFade * float(isEyeInWater == 0) * visibleSun * transitionFade * discGate;
+	vec3 finalGlare = (screensunGlare) * sunStr * (1.0 - ((time2[1].y)*wxRain)) * transitionFade * float(isEyeInWater == 0) * visibleSun * transitionFade * discGate;
 	#else
 	vec3 finalGlare = vec3(0.0);
 	#endif
 
-	vec3 finalSun = (mainSun + sunGlare + atmoGlare*atmoStr*transitionFade) * (1.0 - ((time2[1].y)*rainStrength) * 0.7) * float(isEyeInWater == 0) * sunStr * transitionFade * discGate;
+	vec3 finalSun = (mainSun + sunGlare + atmoGlare*atmoStr*transitionFade) * (1.0 - ((time2[1].y)*wxRain) * 0.7) * float(isEyeInWater == 0) * sunStr * transitionFade * discGate;
 
 	
 	////Colours////
 	vec4 color = texture2D(colortex0, texcoord.st)+vec4(finalGlare * float(!isSky(texcoord, Depth)), 0.0);
-	vec3 skyBoxCol = texture2D(colortex9, texcoord.st).rgb+finalSun+finalGlare;
+	vec3 skyBase = texture2D(colortex9, texcoord.st).rgb;
+	#if !defined NETHER && !defined END
+	// sky below the horizon, vanilla's sky plane doesn't reach it when high up
+	// only near and below the horizon, gbuffers_skybasic draws the rest
+	if (isSky(texcoord, Depth)) {
+		vec3 rdSky = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
+		if (rdSky.y < 0.08) {
+			vec3 moonSky = normalize(mat3(gbufferModelViewInverse) * moonPosition);
+			atmSkyWx = wxSkyDir(rdSky, cameraPosition);
+			skyBase = atmSky(colortex15, vec2(viewWidth, viewHeight), rdSky, atmSunTrue);
+			atmSkyWx = -1.0;
+			skyBase = max(atmSkyFinish(skyBase, rdSky, atmSunTrue, moonSky), vec3(0.0));
+		}
+	}
+	#endif
+	vec3 skyBoxCol = skyBase+finalSun+finalGlare;
 
 	////Reflections////
 	vec3 fragpos2 = vec3(0.0);
@@ -212,7 +230,7 @@ void main() {
 
     float glare = pow(sunDist*0.07, 2.0);
 		  glare = 1.0 - exp( -glare );
-		  glare *= 150.0 * (1.0 - rainStrength) * (1.0 - time2[1].y);
+		  glare *= 150.0 * (1.0 - wxRain) * (1.0 - time2[1].y);
 		  glare = clamp(glare, 0.0, 2.0);
 
 	float sunAngleCosine = 1.0 - clamp(dot(normalize(viewPos.rgb), shadowLightPosition * 0.01), 0.0, 1.0);
@@ -257,9 +275,9 @@ void main() {
 	}
 
 	#ifdef volumetricLight
-	if (!isSky(texcoord, Depth)) {
-		// marched at half res in composite.csh
-		color.rgb = applyVolFog(color.rgb, sunCol);
+	// underwater sun shafts, above water the fog is applied in composite3
+	if (isEyeInWater == 1 && !isSky(texcoord, Depth)) {
+		color.rgb = applyVolFogWater(color.rgb, sunCol);
 	}
 	#endif
 

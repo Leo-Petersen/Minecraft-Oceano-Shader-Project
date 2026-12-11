@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 // Dimension specific clouds //
 #if defined NETHER
     #include "/lib/nether/clouds.glsl"
@@ -72,6 +73,7 @@ ivec2 vcCheckerOffset(int i) { return vcCheckerTable[i]; }
 
 
 #include "/lib/cloudCoverage.glsl"
+#include "/lib/atmMedium.glsl"
 
 // coverage map from prepare4.csh, r = coverage, g = height development (0 short, 1 tall)
 #ifndef cloudCovSamplerDeclared
@@ -152,6 +154,8 @@ vec2 vcCovAt(vec3 wpos) {
 
 // Density Model //
 float vcCoverageOut = 0.0;
+float vcWxLocalOut = 0.0;   // rain cloud at the last density sample
+float vcDevOut = 0.0;   // development at the last density sample
 float vcHeightFac = 1.0;
 bool vcCheapLight = false;
 float vcReflectTrans = 1.0;
@@ -167,7 +171,8 @@ float vcDensity(vec3 wpos) {
 		if (coverage <= 0.0) return 0.0;
 		float relH = (wpos.y - vcBase) / (vcTopCu - vcBase);
 		if (relH <= 0.0 || relH >= 1.0) return 0.0;
-		float env = vcEnvelope(coverage, relH);
+		vcWxLocalOut = vcWxAt(wpos.xz);
+		float env = vcEnvelope(coverage, relH, vcWxLocalOut);
 		if (env <= 0.0) return 0.0;
 		float e1 = vcValNoiseFine(vcLatticePos(wpos, 1.0), 0.5);	// single octave, no swirl
 		float b = vcBil(e1);
@@ -180,12 +185,15 @@ float vcDensity(vec3 wpos) {
 
 	// region, cloud size and each clouds own development, baked into the map now
 	float dev = cm.g;
+	vcDevOut = dev;
 	vcHeightFac = vcHeightFacFromDev(dev);
 
 	float relH = (wpos.y - vcBase) / (vcVariedTop - vcBase);
 	if (relH <= 0.0 || relH >= 1.0) return 0.0;
 
-	float env = vcEnvelope(coverage, relH);
+	float wxLocal = vcWxAt(wpos.xz);
+	vcWxLocalOut = wxLocal;
+	float env = vcEnvelope(coverage, relH, wxLocal);
 	if (env <= 0.0) return 0.0;
 
 	vec3 dvec = wpos - cameraPosition;
@@ -205,10 +213,10 @@ float vcDensity(vec3 wpos) {
 	}
 
 	// Height based erosion, so clouds aren't just big smooth bricks
-	float carve = cloudDetail * (0.2 + relH) * (1.0 - rainStrength * 0.22);
+	float carve = cloudDetail * (0.2 + relH) * (1.0 - wxLocal * 0.22);
 	// cloud types
 	carve *= 1.0 + (dev - 0.5) * 0.35 * cloudSkyVariety;
-	carve *= mix(1.0, mix(0.35, 1.4, smoothstep(0.42, 1.3, coverage)), rainStrength);
+	carve *= mix(1.0, mix(0.35, 1.4, smoothstep(0.42, 1.3, coverage)), wxLocal);
 	float d = env - billow * billow * carve; // squared keeps lobe cores round and dense
 
 	// Gated 3rd octave
@@ -230,7 +238,7 @@ float vcDensityShadowFast(vec3 wpos, float coverage, float dev) {
     float top  = vcBase + (vcTopCu - vcBase) * vcHeightFacFromDev(dev);
     float relH = (wpos.y - vcBase) / (top - vcBase);
     if (relH <= 0.0 || relH >= 1.0) return 0.0;
-    float env = vcEnvelope(coverage, relH);
+    float env = vcEnvelope(coverage, relH, vcWxLocalOut);   // same weather as the sample it lights
     if (env <= 0.0) return 0.0;
     float b = vcBil(vcValNoiseFine(vcLatticePos(wpos, 1.0), 0.5));   // same as the clouds e1 so self shadowing lines up
     float d = env - b * b * cloudDetail * (0.2 + relH);
@@ -260,9 +268,13 @@ float vcPhase(float c) {
 
 // Depth toward the sun through the eroded density
 float vcLightMarch(vec3 pos, vec3 sunDir, float coverage) {
-	if (rainStrength > 0.6) {
+	// rain cloud is one slab, depth to its top, blended in
+	float slabK  = smoothstep(0.5, 0.7, vcWxLocalOut);
+	float slabOd = 0.0;
+	if (slabK > 0.0) {
         float toTop = max(vcVariedTop - pos.y, 0.0) / max(abs(sunDir.y), 0.15);
-        return toTop * coverage * cloudDensity * cloudSelfshadow * 0.11 * (1.0 + rainStrength * 2.6);
+        slabOd = toTop * coverage * cloudDensity * cloudSelfshadow * 0.11 * (1.0 + vcWxLocalOut * 2.6);
+        if (slabK >= 1.0) return slabOd;
     }
     float od = 0.0;
     float stepSize = (vcTopCu - vcBase) / float(cloudLightSteps) * 0.6;
@@ -275,7 +287,7 @@ float vcLightMarch(vec3 pos, vec3 sunDir, float coverage) {
         od += vcDensityShadowFast(pos, cm.r, cm.g) * stepSize;
         stepSize *= 1.7;
     }
-    return od * cloudDensity * cloudSelfshadow;
+    return mix(od * cloudDensity * cloudSelfshadow, slabOd, slabK);
 }
 
 // Curved cloud layer //
@@ -322,7 +334,7 @@ vec3 vcSunHueAt(float r, float mu, vec2 res) {
 	return mix(hue, vec3(1.0), chroma * sunAdapt);
 }
 
-vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int steps, float sunElevY, out float apparentDist) {
+vec4 vcCloudRay(vec3 worldDir, float terrainDist, float dither, int steps, float sunElevY, out float apparentDist) {
 
     apparentDist = 1e6;
     vcWxInit();
@@ -365,21 +377,30 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	entryT = max(entryT, 0.0);
 	exitT  = min(exitT, terrainDist);
 	if (entryT >= exitT) return vec4(backScatter, backTrans);
+	// is this ray wholly on one side of the band
+	{
+		float along = dot(worldDir.xz, vcFrontAxis);
+		vcFrontRay(entryT * along, min(exitT, 1.0e6) * along);
+	}
 
 	// only fade where the planet itself blocks the view
 	float groundDip = -sqrt(2.0 * max(camY, 1.0) / cloudPlanetRadius);
 	float horizon = smoothstep(groundDip - 0.01, groundDip + 0.01, dy);
-	// from below, fade out the same way the sky fades into its flat horizon colour, otherwise grey clouds sit over it
+	// fade out like the sky near its horizon
 	float skyHorizonFade = smoothstep(0.0, 0.04, dy);
 	horizon *= mix(skyHorizonFade, 1.0, smoothstep(vcBase - 50.0, vcBase, camY));
 	if (horizon <= 0.001) return vec4(backScatter, backTrans);
 
 	float cosT  = dot(worldDir, sunDir);
+	// fair (C) and rain (R) lighting, mixed per sample while a band is in sight
+	// wxRay = the weather when it's the same everywhere, -1 while a band moves
+	float wxRay = (vcFrontRayConst >= 0.0) ? vcFrontRayConst : vcFrontConst;
 	#ifdef cloudPhysicalScattering
-	float phase = mix(vcPhaseMie(cosT), cloudIso, rainStrength * 0.9);
+	float phaseC = vcPhaseMie(cosT);
 	#else
-	float phase = mix(vcPhase(cosT), cloudIso, rainStrength * 0.9);
+	float phaseC = vcPhase(cosT);
 	#endif
+	float phase = mix(phaseC, cloudIso, max(wxRay, 0.0) * 0.9);
 
 	float cloudSunUp    = smoothstep(0.005, 0.03, sunElevation);   // ambient still uses the ground sun
 
@@ -392,8 +413,8 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	float sunUpCloud = smoothstep(-0.08, 0.08, ySun) * smoothstep(0.005, 0.03, ySun);
 	vec3  sunHueCloud = (sunUpCloud > 0.0) ? vcSunHueAt(rCloud, sunDirTrue.y, res) : vec3(1.0);
 
-	vec3 sunColor = (sunHueCloud * sunUpCloud + atmMoonLight * atmMoon * 0.4)
-	              * cloudSunBrightness * (1.0 - rainStrength * 0.97);
+	vec3 sunColorC = (sunHueCloud * sunUpCloud + atmMoonLight * atmMoon * 0.4) * cloudSunBrightness;
+	vec3 sunColor  = sunColorC * (1.0 - max(wxRay, 0.0) * 0.97);
 
 	float cloudTwGain = atmTwilightGain(sunDirTrue.y);
 	// sky light from the whole dome (per frame! saves a ton on performance)
@@ -401,8 +422,8 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	float skyLum = max(dot(skyAmb, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
 	float lowSun = 1.0 - smoothstep(0.0, 0.40, sunDirTrue.y);
 
-	float sunL   = max(dot(sunColor, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
-	vec3  sunHue = sunColor / sunL;
+	float sunL   = max(dot(sunColorC, vec3(0.2126, 0.7152, 0.0722)), 1e-4);
+	vec3  sunHue = sunColorC / sunL;
 
 	#define duskOnset  0.16   // begins fading in below this sun height
 	#define duskPeak   0.00   // full at/below this
@@ -421,20 +442,25 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 		 ambTop += nightAmb;
 		 ambBot += nightAmb * 0.55;
 
-    float oa = smoothstep(0.0, 0.55, rainStrength);
-    if (oa > 0.001) {
-        vec3 ocAmb = atmosOvercastTint * atmOvercastLum(sunElevY);
-        ambBot = mix(ambBot, ocAmb * 0.38, oa);
-        ambTop = mix(ambTop, ocAmb * 1.45, oa);
-    }
     // thunderstorms
     ambBot *= 1.0 - 0.55 * atmStorm;
     ambTop *= 1.0 - 0.45 * atmStorm;
+    vec3 ocAmb   = atmosOvercastTint * atmOvercastLum(sunElevY);
+    vec3 ambBotC = ambBot, ambTopC = ambTop;
+    vec3 ambBotR = ocAmb * 0.38 * (1.0 - 0.55 * atmStorm);
+    vec3 ambTopR = ocAmb * 1.45 * (1.0 - 0.45 * atmStorm);
+    {
+        float oa = smoothstep(0.0, 0.55, max(wxRay, 0.0));
+        ambBot = mix(ambBotC, ambBotR, oa);
+        ambTop = mix(ambTopC, ambTopR, oa);
+    }
 
 	// Adaptive stepping
 	float fine   = clamp(190.0 / float(steps), 5.0, cloudMaxStep);
 	float t = entryT + fine * dither;
 	bool  wasEmpty = true;
+	float odPrev   = -1.0;   // last light march, every other cloud sample reuses it
+	int   lightTick = 0;
 
 	float transmittance = 1.0;
 	vec3  scatter       = vec3(0.0);
@@ -444,25 +470,28 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	#ifdef cloudPhysicalScattering
 	// Multiple scattering octaves (Wrenninge 2013)
 	float msK  = cloudMs * 1.875;
-	float rIso = rainStrength * 0.9;
-	float ms1  = 0.500 * msK * mix(vcPhaseG(cosT, 0.40), cloudIso, rIso);
-	float ms2  = 0.250 * msK * mix(vcPhaseG(cosT, 0.20), cloudIso, rIso);
-	float ms3  = 0.125 * msK * mix(vcPhaseG(cosT, 0.10), cloudIso, rIso);
+	float rIso = max(wxRay, 0.0) * 0.9;
+	vec3  msC  = vec3(0.500, 0.250, 0.125) * msK * vec3(vcPhaseG(cosT, 0.40), vcPhaseG(cosT, 0.20), vcPhaseG(cosT, 0.10));
+	vec3  msR  = vec3(0.500, 0.250, 0.125) * msK * cloudIso;
+	float ms1  = mix(msC.x, msR.x, rIso);
+	float ms2  = mix(msC.y, msR.y, rIso);
+	float ms3  = mix(msC.z, msR.z, rIso);
 	#else
 	float phMid      = mix(phase, cloudIso, 0.5);
 	#endif
 	float vh         = cosT * 0.5 + 0.5;	// is 0 away from sun, 1 is toward it
 	float powderMix  = 0.8 * vh * vh;
-	float powderStr  = cloudPowder * (1.0 - rainStrength);
+	float powderStr  = cloudPowder * (1.0 - max(wxRay, 0.0));
 	vec3  directBase = sunColor * 2.4;
-	float densMul    = cloudDensity * (1.0 + rainStrength * 1.1);
+	float densMul    = cloudDensity * (1.0 + max(wxRay, 0.0) * 1.1);
+	float aoStr      = cloudAmbOcclusion * (1.0 - 0.5 * max(wxRay, 0.0));
 
 	for (int i = 0; i < cloudStepsCeil; i++) {
 		if (t >= exitT) break;
 		if (vcCheapLight && i >= cloudReflStepsCeil) break;
 
 		// Distance LOD, keep clouds that are closer at the normal step, reduce far ones
-		float lod     = 1.0 + max(t - 2000.0, 0.0) * (1.0 / 3000.0);
+		float lod     = 1.0 + max(t - 2000.0, 0.0) * (1.0 / 1800.0);   // far clouds are small and hazy
 		float fineT   = min(fine * lod, cloudMaxStep);
 		float coarseT = fineT * cloudSkipMult;
 
@@ -472,6 +501,7 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 
 		if (density <= 0.0) {
 			wasEmpty = true;
+			odPrev = -1.0;
 			t += coarseT;	// skip empty air
 			continue;
 		}
@@ -482,16 +512,57 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 			continue;
 		}
 		wasEmpty = false;
-		
+
+		// band in sight, this sample's own mix
+		if (wxRay < 0.0) {
+			float w = vcWxLocalOut;
+			// the band shades fair cloud next to it when the sun is behind it
+			float tS   = clamp((vcTopCu - pos.y) / max(sunDir.y, 0.05), 0.0, 15000.0);
+			float wxSun = max(w, vcWxAt(pos.xz + sunDir.xz * tS));
+			phase      = mix(phaseC, cloudIso, w * 0.9);
+			directBase = sunColorC * (2.4 * (1.0 - wxSun * 0.97));
+			densMul    = cloudDensity * (1.0 + w * 1.1);
+			powderStr  = cloudPowder * (1.0 - w);
+			aoStr      = cloudAmbOcclusion * (1.0 - 0.5 * w);
+			float oa   = smoothstep(0.0, 0.55, w);
+			ambBot     = mix(ambBotC, ambBotR, oa);
+			ambTop     = mix(ambTopC, ambTopR, oa);
+			#ifdef cloudPhysicalScattering
+			ms1 = mix(msC.x, msR.x, w * 0.9); ms2 = mix(msC.y, msR.y, w * 0.9); ms3 = mix(msC.z, msR.z, w * 0.9);
+			#else
+			phMid = mix(phase, cloudIso, 0.5);
+			#endif
+		}
+
         float extinction = density * densMul;
 
 		float relH = clamp((pos.y - vcBase) / (vcVariedTop - vcBase), 0.0, 1.0);
 
+		// shower clouds, denser and darker toward the base
+		float showerDark = 1.0;
+		#ifdef rainShafts
+		if (!vcCheapLight) {
+			// only thick cloud, scaled by density and coverage, never below 60%
+			float thick = smoothstep(0.12, 0.45, density) * smoothstep(0.55, 0.85, vcCoverageOut);
+			float sc = clamp(vcShowerCore(vec2(vcCoverageOut, vcDevOut), vcWxLocalOut), 0.0, 1.0) * thick;
+			extinction *= 1.0 + 0.4 * sc;
+			float low = 1.0 - relH;
+			showerDark = max(1.0 - sc * (0.15 + 0.25 * low * low), 0.6);
+		}
+		#endif
+
 		// Contribution-gated lighting, switched to using the cheap analytic estimate instead of a
 		// full light march.
-		float odSun = (vcCheapLight || transmittance < 0.2)
-		            ? density * cloudDensity * 24.0
-		            : vcLightMarch(pos, sunDir, vcCoverageOut);
+		// light march every other sample, the one in between is only a few metres away
+		float odSun;
+		if (vcCheapLight || transmittance < 0.3) {
+			odSun = density * cloudDensity * 24.0;
+		} else if ((lightTick++ & 1) == 1 && odPrev >= 0.0) {
+			odSun = odPrev;
+		} else {
+			odSun  = vcLightMarch(pos, sunDir, vcCoverageOut);
+			odPrev = odSun;
+		}
 
 		// Multiple scattering
 		#ifdef cloudPhysicalScattering
@@ -521,10 +592,10 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 		if (!vcCheapLight) {
 			float above  = (1.0 - relH) * vcCoverageOut * vcCoverageOut * cloudThickness * vcWxThick;
 			float ambVis = exp(-above * 0.6 - density * 1.5);
-			ambient *= mix(1.0, ambVis, cloudAmbOcclusion * (1.0 - 0.5 * rainStrength));
+			ambient *= mix(1.0, ambVis, aoStr);
 		}
 		vec3 direct = directBase * scatterSun;
-		vec3 luminance = ambient + direct;
+		vec3 luminance = (ambient + direct) * showerDark;
 
 		float stepT = exp(-extinction * fineT);
 		float vis   = transmittance * (1.0 - stepT);
@@ -544,34 +615,37 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 
 	vec3 cloudColor = scatter / cloudAlpha;
 
+	// distant rain cloud fades into the sky
+	if (wxRay != 0.0) {
+		vec3  farP = cameraPosition + worldDir * apparentDist;
+		float wxFar   = (wxRay >= 0.0) ? wxRay : vcWxAt(farP.xz);
+		float k    = wxFar * smoothstep(3000.0, 18000.0, apparentDist) * 0.6;
+		if (k > 0.001) {
+			// sky as it is where you stand
+			vec3 skyB = atmSky(colortex15, res, normalize(vec3(worldDir.x, max(worldDir.y, 0.02), worldDir.z)), sunDirTrue) * cloudTwGain;
+			cloudColor = mix(cloudColor, skyB, k);
+		}
+	}
+
 	// Aerial perspective //
 	float airT = exp(-max(apparentDist - 2000.0, 0.0) / cloudHazeDist);
 
 	#ifdef atmosphereFog
 	{
-		// Same atmosphere fog as the terrain so far clouds sink into the same haze.
-		// The terrain fog uses the average height of both ends, but that's way too thin for a long climbing ray,
-		// so integrate the height falloff along the real ray and pass in an equivalent end height
-		float apH  = atmosApHeight * mix(1.0, 0.45, rainStrength) * (1.0 - 0.25 * atmStorm);
-		float x    = worldDir.y * apparentDist / apH;
-		float avgFall = (abs(x) < 1e-3) ? 1.0 - 0.5 * x : (1.0 - exp(-x)) / x;
-		float hf   = clamp(exp(-(camY - atmosApBaseY) / apH) * avgFall, 1e-6, 1.0);
-		float fragYEff = 2.0 * (atmosApBaseY - apH * log(hf)) - camY;
-
-		// same day/night gating as the terrain in composite3
-		float dayF    = clamp(max(smoothstep(-0.12, 0.02, sunDirTrue.y), rainStrength * 2.0), 0.0, 1.0);
-		float timeFix = mix(0.2, 1.0, transitionFade);
-		vec3  apFog;
-		vec3  fogged = atmAerialPBR(cloudColor, colortex15, res, worldDir, apparentDist, sunDirTrue,
-		                            1.0 - rainStrength, camY, fragYEff, apFog, timeFix);
-		cloudColor = mix(cloudColor, fogged, dayF);
-
-		// terrain gets no aerial fog at night and the fog colour goes black, so far clouds fade into the night sky instead
-		cloudAlpha *= horizon * mix(airT, 1.0, dayF);
+		// same air as the terrain fog, closed form along the ray, mist left to the fog pass
+		vec3 lightDirAP = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
+		amSetup(colortex14, colortex15, res, sunDirTrue, lightDirAP, 1.0);
+		// clean air like the sky, no biome dust or after-rain wash
+		amSigmaM = amSigmaMBase; amHazeTint = vec3(1.0); amDry = 0.0;
+		amRaySetup(colortex15, res, worldDir);
+		vec3 apT;
+		vec3 apS = amAerial(worldDir, camY, apparentDist, true, false, apT);
+		cloudColor = cloudColor * apT + apS;
+		cloudAlpha *= horizon;
 	}
 	#else
 	{
-		vec3 farCol = mix(atmSky(colortex15, res, worldDir, sunDirTrue) * cloudTwGain, atmosOvercastTint * atmOvercastLum(sunElevY) * 0.333 * (1.0 - 0.5 * atmStorm), rainStrength);
+		vec3 farCol = mix(atmSky(colortex15, res, worldDir, sunDirTrue) * cloudTwGain, atmosOvercastTint * atmOvercastLum(sunElevY) * 0.333 * (1.0 - 0.5 * atmStorm), wxRain);
 		cloudColor = mix(cloudColor, farCol, (1.0 - airT) * 0.85);
 		cloudAlpha *= horizon * mix(airT, 1.0, 0.25);
 	}
@@ -584,11 +658,17 @@ vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int
 	return vec4(outS, outT);
 }
 
+vec4 computeVolumetricClouds(vec3 worldDir, float terrainDist, float dither, int steps, float sunElevY, out float apparentDist) {
+	vec4 c = vcCloudRay(worldDir, terrainDist, dither, steps, sunElevY, apparentDist);
+	vcFrontRayConst = -1.0;   // per ray shortcut must not leak into fog or shadows
+	return c;
+}
+
 vec3 vcReprojectCloudAt(vec3 worldDir, float apparentDist, float dt,
                         mat4 prevMV, mat4 prevP, vec3 prevCam) {
     vec3 cloudPos = cameraPosition + worldDir * apparentDist;
 
-    vec2 windPerSec = vec2(cloudWindSpeed, cloudWindSpeed * 0.3);
+    vec2 windPerSec = vcWindDir * (1.044 * cloudWindSpeed * vcGust);   // turning wind
     cloudPos.xz += windPerSec * dt;
 
     vec4 clip = prevP * prevMV * vec4(cloudPos - prevCam, 1.0);
@@ -596,6 +676,18 @@ vec3 vcReprojectCloudAt(vec3 worldDir, float apparentDist, float dt,
     vec2 uv = clip.xy / clip.w * 0.5 + 0.5;
     float valid = float(all(greaterThan(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))));
     return vec3(uv, valid);
+}
+
+// Cloud Reflection Dome //
+// the water reads this instead of marching per pixel, filled in composite1 next to the low res clouds
+// stereographic, the middle is straight up and the edge of the circle is the horizon
+#define vcDomeRes 128
+ivec2 vcDomeOrigin() { return ivec2(int(viewWidth) / cloudUpscale + 4, 0); }
+vec3 vcDomeDir(ivec2 p) {
+    vec2 d = (vec2(p) + 0.5) / float(vcDomeRes) * 2.0 - 1.0;
+    float r2 = dot(d, d);
+    if (r2 > 1.0) { d *= inversesqrt(r2); r2 = 1.0; }   // corners hold the horizon
+    return normalize(vec3(2.0 * d.x, max(1.0 - r2, 0.001), 2.0 * d.y));
 }
 
 vec3 vcReflectClouds(vec3 baseReflSky, vec3 reflWorldDir, float dither, float sunElevY) {

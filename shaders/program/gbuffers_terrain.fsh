@@ -15,6 +15,10 @@ uniform float viewWidth;
 uniform float viewHeight;
 uniform float rainStrength;
 uniform float wetness;
+#ifndef AM_SAMPLER_DECLARED
+#define AM_SAMPLER_DECLARED
+uniform sampler2D amSampler;   // texel 6 r = can it rain in this biome
+#endif
 
 uniform vec3 shadowLightPosition;
 uniform vec3 cameraPosition;
@@ -185,7 +189,7 @@ void main() {
     #endif
 
     #ifdef rainReflection
-        float wetness01 = wetness;
+        float wetness01 = wetness * texelFetch(amSampler, ivec2(6, 0), 0).r;   // no puddles in dry or snowy biomes
         #ifdef alwaysPuddles
             wetness01 = 1.0;
         #endif

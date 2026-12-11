@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 
 #ifdef volumetricLight
 vec4 ShadowSpaceWater(vec3 worldPos) {
@@ -189,8 +190,8 @@ vec3 getUnderwaterFog(vec3 color, vec3 viewPos, float lightMapSky) {
     vec3 baseWaterColor = mix(shallowWaterColor, deepWaterColor, depthBlend);
     baseWaterColor = mix(baseWaterColor, abyssColor, abyssBlend * 0.45);
     
-    vec3 rainyWaterColor = mix(baseWaterColor, vec3(0.11, 0.15, 0.19), rainStrength * 0.85);
-    baseWaterColor = mix(baseWaterColor, rainyWaterColor * 0.32, rainStrength);
+    vec3 rainyWaterColor = mix(baseWaterColor, vec3(0.11, 0.15, 0.19), wxRain * 0.85);
+    baseWaterColor = mix(baseWaterColor, rainyWaterColor * 0.32, wxRain);
     
     float fogStr = waterDayLight * underFogStr;
     vec3 surfaceToCameraAtten = exp(-underwaterExtinction * distSurfaceToCamera * 0.12);
@@ -288,7 +289,7 @@ vec3 getUnderwaterFog(vec3 color, vec3 viewPos, float lightMapSky) {
             }
             
             volumetricScatter = accumulatedScatter * fogStr * transitionFade * viewAngleBoost;
-            volumetricScatter *= (1.0 - rainStrength * 0.8);
+            volumetricScatter *= (1.0 - wxRain * 0.8);
             
             vec3 shallowShaftColor = vec3(0.3, 0.9, 0.95);
             vec3 deepShaftColor = vec3(0.1, 0.55, 0.7);
@@ -301,9 +302,9 @@ vec3 getUnderwaterFog(vec3 color, vec3 viewPos, float lightMapSky) {
     #endif
     
     vec3 ambientMultiScatter = multiScatteringApprox(underwaterExtinction, waterScatteringCoeff, dist);
-    ambientMultiScatter *= sunCol * fogStr * 0.25 * (1.0 - rainStrength * 0.45);
+    ambientMultiScatter *= sunCol * fogStr * 0.25 * (1.0 - wxRain * 0.45);
     
-    vec3 upwellingLight = vec3(0.02, 0.05, 0.065) * max(lightMapSky, 0.25) * (1.0 - rainStrength * 0.35);
+    vec3 upwellingLight = vec3(0.02, 0.05, 0.065) * max(lightMapSky, 0.25) * (1.0 - wxRain * 0.35);
     upwellingLight *= (1.0 - depthBlend * 0.8);
     ambientMultiScatter += upwellingLight;
     

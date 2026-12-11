@@ -11,12 +11,14 @@ uniform mat4 gbufferModelViewInverse;
 uniform float rainStrength;
 
 uniform vec3 sunPosition;
+uniform vec3 cameraPosition;
 uniform vec3 moonPosition;
 
 
 #include "/lib/time.glsl"
 #include "/lib/settings.glsl"
 #include "/lib/atmosphereLUT.glsl"
+#include "/lib/wxSky.glsl"
 
 vec3 getSkyDir() {
     vec2 ndc = gl_FragCoord.xy / vec2(viewWidth, viewHeight) * 2.0 - 1.0;
@@ -32,6 +34,7 @@ void main() {
     vec3 sunDir  = normalize(mat3(gbufferModelViewInverse) * sunPosition);
     vec3 moonDir = normalize(mat3(gbufferModelViewInverse) * moonPosition);
 
+    atmSkyWx = wxSkyDir(rd, cameraPosition);
     vec3 sky = atmSky(colortex15, res, rd, sunDir);
     sky = atmSkyFinish(sky, rd, sunDir, moonDir);
 

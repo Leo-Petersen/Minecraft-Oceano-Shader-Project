@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 #ifdef DISTANT_HORIZONS
 uniform sampler2D dhDepthTex0;
 uniform sampler2D dhDepthTex1;
@@ -154,7 +155,7 @@ vec3 calculateSSS_DH(vec3 viewPos, vec3 normal, vec3 lightColor,
     float phase = mix(0.35, dhSssForward, clamp(-VdotL * 0.5 + 0.5, 0.0, 1.0));
 
     vec3 sss = lightColor * lightColor * phase * sssAmount * trans * backface * skyLight * 0.62;
-    sss *= 1.0 - rainStrength * 0.65;
+    sss *= 1.0 - wxRain * 0.65;
     sss *= dhSssStrength * mix(1.0, 0.5, distFactor);
     return sss;
 }

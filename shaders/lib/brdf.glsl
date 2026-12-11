@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 #include "/lib/labpbr.glsl"
 
 #ifdef CookTorranceGGXBRDF
@@ -125,7 +126,7 @@ vec3 cookTorranceGGXBRDF(vec3 albedo, vec2 specularMap, float skyMap, vec3 sunCo
     float specScalar = D * Fl * G;
     vec3 specular = specScalar / (1.0 + 0.0078125 * specScalar) * Fn * NoL * sunCol;
 
-    specular *= (1.0 - rainStrength * 0.8);
+    specular *= (1.0 - wxRain * 0.8);
 
     const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
     float specLuma = dot(specular, lumaW);

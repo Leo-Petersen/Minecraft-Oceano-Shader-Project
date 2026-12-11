@@ -21,6 +21,9 @@ void computeAtmFrame(bool sunFromShadowLight) {
     atmSunFrame = atmSunColor(colortex14, res, sunDir);
     atmAmbFrame = atmSkyAmbient(colortex15, res, sunTrue);
     #ifdef atmWantCloudAmb
+    // fair weather clouds get open sky light, rain clouds have their own
+    atmSkyWx = 0.0;
     atmCloudAmbFrame = atmSkyDome(colortex15, res, sunTrue);
+    atmSkyWx = -1.0;
     #endif
 }

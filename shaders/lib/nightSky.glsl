@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 // Night sky (stars and nebula) //
 #ifndef nightSkyIncluded
 #define nightSkyIncluded
@@ -75,7 +76,7 @@ vec3 Nebula(vec3 dir){
 #if !defined NETHER && !defined END
 // overworld stars + nebula, faded by night, horizon and rain
 vec3 overworldNightSky(vec3 dir) {
-	float nightSky = time[5] * transitionFade * smoothstep(0.0, 0.05, dir.y) * (1.0 - rainStrength);
+	float nightSky = time[5] * transitionFade * smoothstep(0.0, 0.05, dir.y) * (1.0 - wxRain);
 	if (nightSky <= 0.0) return vec3(0.0);
 	return Nebula(dir) * nightSky * 0.4 + Stars(dir) * nightSky * 4.0;
 }

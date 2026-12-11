@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 
 #include "/lib/voxel_settings.glsl"
 
@@ -94,6 +95,7 @@ const bool colortex0MipmapEnabled = true;
 #include "/lib/dh.glsl"
 #include "/lib/time.glsl"
 #include "/lib/atmosphereLUT.glsl"
+#include "/lib/wxSky.glsl"
 varying vec3 atmSunFrame;
 vec3 atmSun = atmSunFrame;
 varying vec3 atmAmbFrame;
@@ -107,15 +109,40 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/puddles.glsl"
 #include "/lib/caveFog.glsl"
 #include "/lib/waterMedium.glsl"
+#if !defined NETHER && !defined END
+#include "/lib/atmMedium.glsl"
+#endif
 #include "/lib/clouds.glsl"
 #include "/lib/cloudShadow.glsl"
-#if defined volumetricLight && defined realCloudShadows && defined cloudRays
+#if defined volumetricLight && !defined NETHER && !defined END
 #define VOLFOG_UPSAMPLE
 #include "/lib/volFog.glsl"
 #endif
 #include "/lib/dimensionSky.glsl"
 #include "/lib/lightningFlash.glsl"
 #include "/lib/nightSky.glsl"
+
+// Cloud Reflection Dome //
+// one bilinear lookup into what composite1 marched, instead of a march per water pixel
+#if defined VolumetricClouds && defined cloudReflections && !defined NETHER && !defined END && cloudUpscale > 1
+#define vcReflectDomeOn
+vec3 vcReflectDome(vec3 baseReflSky, vec3 dir) {
+	if (dir.y <= 0.0) return baseReflSky;
+	vec2  f = (dir.xz / (1.0 + dir.y) * 0.5 + 0.5) * float(vcDomeRes) - 0.5;
+	f = clamp(f, vec2(0.0), vec2(float(vcDomeRes - 1)));
+	ivec2 b = ivec2(floor(f));
+	vec2  w = f - vec2(b);
+	ivec2 o = vcDomeOrigin();
+	ivec2 m = ivec2(vcDomeRes - 1);
+	vec4 c00 = texelFetch(colortex12, o + b, 0);
+	vec4 c10 = texelFetch(colortex12, o + min(b + ivec2(1, 0), m), 0);
+	vec4 c01 = texelFetch(colortex12, o + min(b + ivec2(0, 1), m), 0);
+	vec4 c11 = texelFetch(colortex12, o + min(b + ivec2(1, 1), m), 0);
+	vec4 c = mix(mix(c00, c10, w.x), mix(c01, c11, w.x), w.y);
+	vcReflectTrans = c.a;
+	return baseReflSky * c.a + c.rgb;
+}
+#endif
 
 const vec3 voxelVolumeSize = vec3(voxelVolumeRes, voxelVolumeRes * 0.5, voxelVolumeRes);
 vec3 worldToVoxelUV(vec3 wpos) {
@@ -266,7 +293,9 @@ void main() {
 	}
 	#else
 	if (!isSky(texcoord, Depth)) {
+		atmSkyWx = wxSkyDir(reflWorldDir, cameraPosition);
 		reflectedskyBoxCol = atmSky(colortex15, vec2(viewWidth, viewHeight), reflWorldDir, atmSunTrue);
+		atmSkyWx = -1.0;
 		reflectedskyBoxCol = atmSkyFinish(reflectedskyBoxCol, reflWorldDir, atmSunTrue, atmMoonDir);
 		reflectedskyBoxCol += lightningSky(reflWorldDir);
 	}
@@ -360,10 +389,15 @@ void main() {
 		#if defined(VolumetricClouds) && defined(cloudReflections)
 			// fade in over 0.08 to 0.13 instead of switching on at 0.10, that made a ring on the water
 			if (isEyeInWater < 0.9 && fresnel > 0.08) {
+				#ifdef vcReflectDomeOn
+				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectDome(reflectedskyBoxCol, reflWorldDir), smoothstep(0.08, 0.13, fresnel));
+				#else
 				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectClouds(reflectedskyBoxCol, reflWorldDir, vcDither, atmSunTrue.y), smoothstep(0.08, 0.13, fresnel));
+				#endif
 			}
 		#endif
-		vec3 reflSky = mix(reflSkyClouds, skyBoxCol, rainStrength) * reflSkyAccess;
+		// reflected sky already has the overcast for its direction
+		vec3 reflSky = reflSkyClouds * reflSkyAccess;
 
 		vec4 waterreflection;
 		vec2 reflHitUV = vec2(0.5);
@@ -378,18 +412,20 @@ void main() {
 
 		vec3 reflectionCol = mix(reflSky, waterreflection.rgb, waterreflection.a);
 
-			#ifdef atmosphereFog
-				if (reflHitDepth >= 0.0) {
-					float reflExtra = length(reflHitViewPos - viewPos.xyz);
-					float reflDayF  = clamp(max(smoothstep(-0.12, 0.02, atmSunDir.y), rainStrength * 2.0), 0.0, 1.0);
-
-					float apDens  = atmosApDensity * mix(1.0, 2.2, rainStrength);
-					float aero    = mix(1.0e-3, 6.0e-3, rainStrength);
-					vec3  betaExt = mix(atmosRayS, vec3(0.010), rainStrength * 0.9) + vec3(aero);
-
-					vec3 trRefl = exp(-betaExt * (reflExtra * apDens));
-					trRefl = mix(vec3(1.0), trRefl, reflDayF);
-					reflectionCol = mix(reflSky, reflectionCol, trRefl);
+			#if defined atmosphereFog && !defined NETHER && !defined END
+				// reflected terrain seen through the air
+				if (reflHitDepth >= 0.0 && waterreflection.a > 0.0) {
+					vec3  reflPath  = mat3(gbufferModelViewInverse) * (reflHitViewPos - viewPos.xyz);
+					float reflExtra = length(reflPath);
+					vec3  reflDirW  = reflPath / max(reflExtra, 1e-4);
+					float reflGate  = smoothstep(0.03, 0.55, float(eyeBrightnessSmooth.y) / 240.0);
+					amSetup(colortex14, colortex15, vec2(viewWidth, viewHeight), atmSunTrue, atmSunDir, reflGate);
+					amRaySetup(colortex15, vec2(viewWidth, viewHeight), reflDirW);
+					vec3 trRefl;
+					// air only, the mist put a grey film over reflections
+					vec3 inRefl = amAerial(reflDirW, cameraPosition.y + worldPos.y, reflExtra, true, false, trRefl);
+					vec3 hitFogged = waterreflection.rgb * trRefl + inRefl;
+					reflectionCol = mix(reflSky, hitFogged, waterreflection.a);
 				}
 			#endif
 			
@@ -402,7 +438,7 @@ void main() {
 					vec4 hClip  = vec4(reflHitUV, reflHitDepth, 1.0) * 2.0 - 1.0;
 					vec4 hView  = gbufferProjectionInverse * hClip; hView /= hView.w;
 					vec3 hWorld = mat3(gbufferModelViewInverse) * hView.xyz + gbufferModelViewInverse[3].xyz;
-					reflBorderFog = clamp(pow(length(hWorld.xz) / fogFar, 14.0) * 0.7, 0.0, 0.5) * (1.0 - rainStrength);
+					reflBorderFog = clamp(pow(length(hWorld.xz) / fogFar, 14.0) * 0.7, 0.0, 0.5) * (1.0 - wxRain);
 				} else {
 					// Miss, reflecting the sky, which is already sky-colored (yay).
 					// No border fog here, otherwise open water flattens to gray.
@@ -424,7 +460,8 @@ void main() {
 			vec2  sunHoriz  = normalize(atmSunDir.xz + 1e-5);
 			float towardSun = dot(faceTilt, sunHoriz);	// positive is a sun facing face, negative away
 			// strength of the shading effect
-			float waveShadeStrength = 0.8;
+			// only with the sun out
+			float waveShadeStrength = 0.8 * (1.0 - wxRain);
 			color.rgb *= clamp(1.0 + towardSun * waveShadeStrength, 0.65, 1.5);
 		} else {
 			color.rgb = refractedColor;
@@ -463,7 +500,11 @@ void main() {
 	}
 
 	#ifdef rainReflection
+		#if !defined NETHER && !defined END
+		float iswet = wetness * texelFetch(amSampler, ivec2(6, 0), 0).r;   // no puddles in dry or snowy biomes
+		#else
 		float iswet = wetness;
+		#endif
 		float isParticle = float(material == 0 || (material > 0.92 && material < 0.94)); // particles, beacon beams, lightning
 		  #ifdef alwaysPuddles
 	      iswet = 1.0;
@@ -526,10 +567,11 @@ void main() {
 			{
 				// Sky
 				vec3 skyDir = normalize(vec3(RWorld.x, max(RWorld.y, 0.02), RWorld.z));
+				atmSkyWx = wxSkyDir(skyDir, cameraPosition);
 				vec3 skyR   = atmSky(colortex15, vec2(viewWidth, viewHeight), skyDir, atmSunTrue);
+				atmSkyWx = -1.0;
 				     skyR   = atmSkyFinish(skyR, skyDir, atmSunTrue, atmMoonDir);
-				     skyR   = mix(skyR, skyBoxCol, rainStrength);
-				vec3 skyAvg = mix(atmAmb, skyBoxCol, rainStrength);
+				vec3 skyAvg = mix(atmAmb, skyR, wxRain);
 					 skyAvg *= clamp(openAmbient / max(skyAvg, vec3(1e-4)), vec3(0.02), vec3(20.0));
 
 				vec3 groundRad = reflGroundAlbedo * (sunlightCol * sunlightCol * max(atmSunDir.y, 0.0) / PI
@@ -809,33 +851,40 @@ void main() {
 	}
 	#endif
 
-	//// Atmosphere Fog ////
-	#if !defined NETHER && !defined END && defined atmosphereFog
-		if (isEyeInWater < 0.9) {
-			vec3 rd = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
-
-			if (!isSky(texcoord, Depth)) {
-				float dist = length(worldPos.xz);
-				float dayF = clamp(max(smoothstep(-0.12, 0.02, atmSunDir.y), rainStrength * 2.0), 0.0, 1.0);
-				float timeFix = mix(0.2, 1, transitionFade);
-                vec3 apFogColor;
-                vec3 fogged = atmAerialPBR(color.rgb, colortex15, vec2(viewWidth, viewHeight),
-                                           rd, dist, atmSunTrue, 1.0 - rainStrength,
-                                           cameraPosition.y, cameraPosition.y + worldPos.y,
-                                           apFogColor, timeFix);
-                color.rgb = mix(color.rgb, fogged, dayF);
+	//// Atmosphere + Volumetric Fog ////
+	// air, haze and mist after clouds and reflections, closed form without Volumetric Light
+	#if !defined NETHER && !defined END
+		if (isEyeInWater == 0 && !isHand) {
+			bool skyPx = isSky(texcoord, Depth);
+			#ifdef volumetricLight
+				vec4 fogS, fogT;
+				volFogFetch(gl_FragCoord.xy, fogS, fogT);
+				// shadowed air dims the sky behind the clouds
+				float skyDim = 1.0;
+				if (skyPx) {
+					float cloudCover = 1.0 - clamp(cloudAccum.a, 0.0, 1.0);
+					skyDim = mix(fogT.a, 1.0, cloudCover);
+				}
+				color.rgb = max(color.rgb * fogT.rgb * skyDim + fogS.rgb, 0.0);
+			#elif defined atmosphereFog
+			{
+				vec3  rdW    = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
+				float skyGate = smoothstep(0.03, 0.55, float(eyeBrightnessSmooth.y) / 240.0);
+				amSetup(colortex14, colortex15, vec2(viewWidth, viewHeight), atmSunTrue, atmSunDir, skyGate);
+				amRaySetup(colortex15, vec2(viewWidth, viewHeight), rdW);
+				float camY = cameraPosition.y + gbufferModelViewInverse[3].y;
+				vec3 apT, apS;
+				if (!skyPx) {
+					apS = amAerial(rdW, camY, length(viewPos.xyz), true, true, apT);
+				} else {
+					// only the mist below the cloud base
+					float base = 300.0 + float(cloudAltitude);
+					float d    = (camY < base && rdW.y > 0.0) ? min((base - camY) / rdW.y, amSkyMaxDist) : amSkyMaxDist;
+					apS = amAerial(rdW, camY, d, false, true, apT);
+				}
+				color.rgb = color.rgb * apT + apS;
 			}
-		}
-	#endif
-
-	//// Cloud Rays ////
-	// marched in composite.csh, after the atmosphere fog so the air under the clouds darkens the far haze too
-	#if defined volumetricLight && defined realCloudShadows && defined cloudRays
-		if (isEyeInWater < 0.9 && !isHand) {
-			vec4  cloudRayData = volFogUpsample(gl_FragCoord.xy);
-			float rayFade = transitionFade * (1.0 - rainStrength);
-			color.rgb *= 1.0 - clamp(cloudRayData.a * cloudRayShadow * rayFade, 0.0, 0.6);
-			color.rgb += sunCol * cloudRayData.b * (shaftStrength * cloudRayStrength * rayFade);
+			#endif
 		}
 	#endif
 

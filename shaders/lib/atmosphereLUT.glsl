@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 #define atmosPi 3.14159265
 
 #define atmosRainMie 2.2
@@ -38,14 +39,14 @@ void atmMedium(float h, out vec3 rayS, out float mieS, out vec3 extinction) {
     h = max(h, 0.0);
     float dRay = exp(-h / atmosHr);
 
-    float dMie = exp(-h / atmosHm) + rainStrength * exp(-h / 0.6) * 0.35;
+    float dMie = exp(-h / atmosHm) + wxRain * exp(-h / 0.6) * 0.35;
     float dOzo = max(0.0, 1.0 - abs(h - 25.0) / 15.0);
 
-    float mieMul = mix(1.0, atmosRainMie, rainStrength);
+    float mieMul = mix(1.0, atmosRainMie, wxRain);
 
     rayS = atmosRayS * dRay;
     mieS = atmosMieS * dMie * mieMul;
-    extinction = rayS + vec3(atmosMieE * dMie * mieMul) + atmosOzoA * dOzo * (1.0 - rainStrength * 0.8);
+    extinction = rayS + vec3(atmosMieE * dMie * mieMul) + atmosOzoA * dOzo * (1.0 - wxRain * 0.8);
 }
 
 float atmRaySphere(vec3 ro, vec3 rd, float rad) {
@@ -235,7 +236,7 @@ vec3 atmGenSkyView(vec2 uv, vec3 sunDir, float camAltKm, sampler2D transTex, sam
     float seg = tEnd / float(atmSteps);
     float mu = dot(rd, sunDir);
     float pr = atmPhaseR(mu);
-    float pm = atmPhaseM(mu, mix(atmosMieG, atmosRainG, rainStrength));
+    float pm = atmPhaseM(mu, mix(atmosMieG, atmosRainG, wxRain));
 
     vec3 tr = vec3(1.0);
     vec3 L = vec3(0.0);
@@ -268,6 +269,7 @@ float atmOvercastLum(float sunElevY) {
     return (lum * day + atmosOvercastNight) * atmosOvercastGain;
 }
 
+float atmSkyWx = -1.0;   // set per direction by wxSkyDir, -1 = weather overhead
 vec3 atmSky(sampler2D skyViewTex, vec2 res, vec3 rd, vec3 sunDir) {
     vec3 up = vec3(0.0, 1.0, 0.0);
     vec3 sunAz = normalize(vec3(sunDir.x, 0.0, sunDir.z));
@@ -278,12 +280,14 @@ vec3 atmSky(sampler2D skyViewTex, vec2 res, vec3 rd, vec3 sunDir) {
     vec3 sky = texture2D(skyViewTex, atmLutCoord(uv, atmosSkyOrg, atmosSkySize, res)).rgb;
 
     // At and below the horizon the LUT has no data
+    // the LUT row at 0 comes out dark orange, sample above it
     vec3 horizonCol = texture2D(skyViewTex,
-        atmLutCoord(atmSkyViewUv(vec3(local.x, 0.0, local.z)), atmosSkyOrg, atmosSkySize, res)).rgb;
+        atmLutCoord(atmSkyViewUv(normalize(vec3(local.x, 0.04, local.z))), atmosSkyOrg, atmosSkySize, res)).rgb;
     float below = smoothstep(0.04, -0.0, rd.y);
     vec3 col = mix(sky, horizonCol, below);
 
-    float oa = smoothstep(0.0, 0.55, rainStrength);
+    // overcast in this direction, else overhead
+    float oa = smoothstep(0.0, 0.55, atmSkyWx >= 0.0 ? atmSkyWx : wxRain);
     if (oa > 0.001) {
         float ref = atmOvercastLum(sunDir.y);
 
@@ -312,14 +316,14 @@ vec3 atmMoonSky(vec3 rd, vec3 moonDir) {
 // Twilight adaptation //
 const float atmSkyLogTab[11] = float[11](-7.710, -4.821, -2.845, -1.531, -0.871, -0.520, -0.316, -0.183, -0.090, -0.016, 0.0);
 float atmTwilightGain(float sunY) {
-    if (sunY >= 0.28 || sunY <= -0.10 || rainStrength >= 1.0) return 1.0;
+    if (sunY >= 0.28 || sunY <= -0.10 || wxRain >= 1.0) return 1.0;
     float x = clamp((sunY + 0.12) / 0.04, 0.0, 10.0);
     float logRel = 0.0;
     for (int i = 0; i < 11; i++) logRel += atmSkyLogTab[i] * max(1.0 - abs(x - float(i)), 0.0);
     float g = clamp(exp(-logRel * skyTwilightAdapt), 1.0, skyTwilightMax);
     g = mix(g, 1.0, smoothstep(0.02, -0.10, sunY));
     g = 1.0 + (g - 1.0) * (1.0 - 0.75 * smoothstep(0.0, 0.10, sunY));
-    return mix(g, 1.0, rainStrength);
+    return mix(g, 1.0, wxRain);
 }
 
 vec3 atmSkyFinish(vec3 sky, vec3 rd, vec3 sunDir, vec3 moonDir) {
@@ -329,7 +333,7 @@ vec3 atmSkyFinish(vec3 sky, vec3 rd, vec3 sunDir, vec3 moonDir) {
         sky *= 1.0 + (twGain - 1.0) / (1.0 + twLum);
     }
     float night = smoothstep(0.02, -0.10, sunDir.y);
-    sky += atmMoonSky(rd, moonDir) * night * (1.0 - rainStrength * 0.95);
+    sky += atmMoonSky(rd, moonDir) * night * (1.0 - wxRain * 0.95);
     // thunderstorms
     sky *= 1.0 - 0.40 * atmStorm;
     return sky;
@@ -355,7 +359,7 @@ vec3 atmSunColor(sampler2D transTex, vec2 res, vec3 sunDir) {
     float adapt = mix(0.15, 0.45, smoothstep(0.1, 0.7, sunDir.y));
     tr = mix(tr, balanced, adapt);
 
-    return tr * atmosSunBrightness * below * (1.0 - rainStrength * 0.97);
+    return tr * atmosSunBrightness * below * (1.0 - wxRain * 0.97);
 }
 
 // Average sky radiance over the whole upper dome
@@ -440,10 +444,10 @@ vec3 atmAerialPBR(vec3 surfaceColor, sampler2D skyViewTex, vec2 res,
     skyC *= atmosApSourceExposure;
 
     float night = smoothstep(0.02, -0.10, sunDir.y);
-    skyC += atmosApNightSky * (1.0 - rainStrength * 0.6) * night * keep * atmosApSourceExposure;
+    skyC += atmosApNightSky * (1.0 - wxRain * 0.6) * night * keep * atmosApSourceExposure;
 
     float apNight = 1.0 - smoothstep(-0.10, 0.06, sunDir.y);
-    float dim     = mix(1.0 - rainStrength * 0.15, 1.0, apNight) * timeFix;
+    float dim     = mix(1.0 - wxRain * 0.15, 1.0, apNight) * timeFix;
     skyC *= mix(1.0, dim, keep);
 
     // night floor fades in with the night sky

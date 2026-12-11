@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 // COMPLETELY REWORKED TO BE ONE COHERENT MODEL!!! as opposed to the old magic number system.
 
 #ifndef atmosphereSun
@@ -45,13 +46,18 @@ mat2 time2 = mat2(vec2(
 				((clamp(ticks, 12000.0f, 12750.0f) - 12000.0f) / 750.0f) - ((clamp(ticks, 23000.0f, 24000.0f) - 23000.0f) / 1000.0f))
 );
 
-float rainAmt = clamp(rainStrength, 0.0, 1.0);
+float rainAmt = clamp(wxRain, 0.0, 1.0);
 float rainT = rainAmt * rainAmt * (3.0 - 2.0 * rainAmt);
 float rainDirect  = pow(1.0 - rainAmt, 1.6);
 float rainScatter = 1.0 - rainDirect;
 
 const float rainDesat     = 0.00; // 0 = normal hue, 1 = grey
-const float rainAmbDayLum = 0.32; // flat overcast level, daytime
+// overcast level, follows the overcast sky brightness
+#if defined NETHER || defined END
+const float rainAmbDayLum = 0.32;
+#else
+float rainAmbDayLum = max(0.55 * 0.62 * (0.10 + 2.30 * pow(max(sunElevation, 0.0), 0.62)) * smoothstep(-0.10, 0.18, sunElevation), 0.10);
+#endif
 const float rainAmbNgtLum = 0.10; // flat overcast level, night
 
 vec3  rainGreyHue = mix(atmAmbHue, vec3(1.0), rainDesat) * vec3(0.97, 0.99, 1.05);
@@ -175,7 +181,7 @@ vec3 waterSceneLight(float sunCos) {
     float shadowFactorTime = 0.75 * time[0] + time[1] + time[2] + time[3] + 0.75 * time[4] + 0.25 * time[5];
     vec3 now = waterLandLight(sunlightCol, shadowCol, max(sunCos, 0.0), lightSwapFade, max(0.14, rainDirect),
                               time[5], smoothstep(-0.08, 0.0, sunElevation), shadowFactorTime,
-                              atmNight, rainStrength, rainScatter, BounceLightStr, ambientStr, lightStr);
+                              atmNight, wxRain, rainScatter, BounceLightStr, ambientStr, lightStr);
     const vec3 noon = vec3(1.2048293, 1.2212815, 1.2851918);
     return now / noon;
 #endif

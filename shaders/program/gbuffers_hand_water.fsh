@@ -1,3 +1,4 @@
+#include "/lib/wxRain.glsl"
 
 uniform sampler2D lightmap;
 uniform sampler2D colortex2;
@@ -115,13 +116,13 @@ void main() {
 		
 		// Ambient 
 		vec3 shadowCol = vec3(0.08, 0.12, 0.18);
-		vec3 flatAmbient = pow(shadowCol, vec3(0.3)) * undergroundBlend * (1.0 - rainStrength * 0.2);
+		vec3 flatAmbient = pow(shadowCol, vec3(0.3)) * undergroundBlend * (1.0 - wxRain * 0.2);
 		vec3 undergroundAmbient = vec3(0.025, 0.028, 0.035) * (1.0 - undergroundBlend) * 5.0;
 		vec3 ambient = (flatAmbient * 0.25 + undergroundAmbient);
 		
 		// Sun contribution
 		float lightStrength = lightStr * 4.0 * transparencyFactor * lightSwapFade * lowSunDirect;
-		vec3 sunLight = sunlightCol * diffuse * processedSkyLight * lightStrength * (1.0 - rainStrength * 0.65);
+		vec3 sunLight = sunlightCol * diffuse * processedSkyLight * lightStrength * (1.0 - wxRain * 0.65);
 		
 		// Torch contribution
 		vec3 torchLight = getTorchLighting(processedTorchLight, albedo);
@@ -186,14 +187,14 @@ void main() {
 	float transparencyFactorTime = getTransparencyFactor();
 	float sssIntensity = sssMask * viewFactor * 0.7 * transparencyFactorTime;
 	sssIntensity *= processedSkyLight;
-	sssIntensity *= (1.0 - rainStrength * 0.7);
+	sssIntensity *= (1.0 - wxRain);
 
 	float frontGlowMask = smoothstep(-0.05, 0.2, tiltTowardSun);
 	frontGlowMask *= smoothstep(0.0, 0.1, tiltMagnitude);
 
 	float frontGlow = frontGlowMask * viewFactor * 0.7 * transparencyFactorTime;
 	frontGlow *= processedSkyLight;
-	frontGlow *= (1.0 - rainStrength * 0.7);
+	frontGlow *= (1.0 - wxRain);
 
 	float packedWaveLight = 0.5 + (frontGlow * 0.5) - (sssIntensity * 0.5);
 	packedWaveLight = clamp(packedWaveLight, 0.0, 1.0);

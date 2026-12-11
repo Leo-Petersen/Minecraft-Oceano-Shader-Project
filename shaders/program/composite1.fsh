@@ -8,6 +8,7 @@ uniform float far;
 uniform float blindness;
 uniform float darknessFactor;
 uniform float rainStrength;
+uniform float wetness;
 uniform ivec2 eyeBrightnessSmooth;
 uniform int isEyeInWater;
 
@@ -147,8 +148,8 @@ void main(){
 				cloudMarched = 1.0;
 			}
 			#else
-			// only march samples that will actually be composited!!
-			if (texture2D(depthtex0, fullUV).r >= 1.0) {
+			// only march samples that will actually be composited!! DH terrain counts too
+			if (isSky(fullUV, texture2D(depthtex0, fullUV).r)) {
 				vec4 dClip = vec4(fullUV, 1.0, 1.0) * 2.0 - 1.0;
 				vec4 dView = gbufferProjectionInverse * dClip; dView /= dView.w;
 				vec3 worldDir = normalize(mat3(gbufferModelViewInverse) * dView.xyz);
@@ -160,6 +161,22 @@ void main(){
 				cloudMarched = 1.0;
 			}
 			#endif
+		}
+	}
+	#endif
+
+	// Cloud Reflection Dome //
+	// one ray per texel, the dither differs between neighbours so the bilinear read averages them
+	#if defined VolumetricClouds && defined cloudReflections && !defined NETHER && !defined END && cloudUpscale > 1
+	{
+		ivec2 dp = ivec2(gl_FragCoord.xy) - vcDomeOrigin();
+		if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, ivec2(vcDomeRes)))) {
+			vec3  dir = vcDomeDir(dp);
+			float dth = vcBayer8(vec2(dp));
+			float ignoredDist;
+			vcCheapLight = true;
+			cloudLowRes = computeVolumetricClouds(dir, cloudReflDist, dth, cloudReflSteps, atmSunTrue.y, ignoredDist);
+			vcCheapLight = false;
 		}
 	}
 	#endif
