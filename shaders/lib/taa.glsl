@@ -24,6 +24,26 @@ vec2 reprojection(vec3 pos){
 		return previousPosition.xy/previousPosition.w*0.5+0.5;
 }
 
+#ifdef DISTANT_HORIZONS
+uniform sampler2D dhDepthTex1;
+uniform mat4 dhProjectionInverse;
+uniform mat4 dhPreviousProjection;
+
+// same as reprojection() but with the DH projection, depthtex1 is 1.0 on DH terrain so it used to
+// reproject at the vanilla far plane, which blurred DH and made it lag behind when moving
+vec2 reprojectionDH(vec3 pos){
+		vec4 fragpositionPrev = dhProjectionInverse * vec4(pos*2.0-1.0,1.);
+		fragpositionPrev /= fragpositionPrev.w;
+
+		fragpositionPrev = gbufferModelViewInverse * fragpositionPrev;
+
+		vec4 previousPosition = fragpositionPrev + vec4(cameraPosition-previousCameraPosition,0.0);
+		previousPosition = gbufferPreviousModelView * previousPosition;
+		previousPosition = dhPreviousProjection * previousPosition;
+		return previousPosition.xy/previousPosition.w*0.5+0.5;
+}
+#endif
+
 // YCoCg with bright colours compressed, so single bright pixels don't take over (fireflies)
 vec3 taaToYCoCg(vec3 c) {
     c /= 1.0 + dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -106,6 +126,7 @@ void main(){
     vec3  nMin = vec3( 1e9), nMax = vec3(-1e9);
     float zCenter = 1.0;   // nearest sample
     float zNear   = 1.0;   // closest surface around, not the hand, for the reprojection
+    float dhNear  = 1.0;   // same for DH, only used when there's no vanilla surface around
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) {
             ivec2 q = clamp(base + ivec2(x, y), ivec2(0), rMax);
@@ -122,6 +143,9 @@ void main(){
             float z = texelFetch(depthtex1, q, 0).r;
             if (x == 0 && y == 0) zCenter = z;
             if (z >= 0.56) zNear = min(zNear, z);
+            #ifdef DISTANT_HORIZONS
+            if (z >= 1.0) dhNear = min(dhNear, texelFetch(dhDepthTex1, q, 0).r);
+            #endif
         }
     }
     // the nearest sample is at most ~0.71 rendered pixels away, so sumW stays above ~0.01 even at 50%
@@ -136,6 +160,10 @@ void main(){
     // the hand stays put on screen, everything else reprojects at the closest depth so edges don't ghost
     bool  isHand  = zCenter < 0.56;
     vec2  prvcoord = isHand ? texcoord.xy : reprojection(vec3(texcoord.xy, zNear));
+    #ifdef DISTANT_HORIZONS
+    // vanilla is always closer than DH, so DH only counts when there's no vanilla surface around
+    if (!isHand && zNear >= 1.0 && dhNear < 1.0) prvcoord = reprojectionDH(vec3(texcoord.xy, dhNear));
+    #endif
     bool  validReproj = prvcoord.x > 0.0 && prvcoord.x < 1.0 && prvcoord.y > 0.0 && prvcoord.y < 1.0;
 
     vec3 outC = cur;   // no history, just this frame
@@ -162,6 +190,12 @@ void main(){
     
     float depth = texture2DLod(depthtex1,texcoord.xy,0).r;
     vec2 prvcoord = reprojection(vec3(texcoord.xy, depth));
+    #ifdef DISTANT_HORIZONS
+    if (depth >= 1.0) {
+        float dhDepth = texture2DLod(dhDepthTex1, texcoord.xy, 0).r;
+        if (dhDepth < 1.0) prvcoord = reprojectionDH(vec3(texcoord.xy, dhDepth));
+    }
+    #endif
     
     vec2 view = 1.0/vec2(viewWidth,viewHeight);
     
