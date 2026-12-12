@@ -1,5 +1,9 @@
 
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 #include "/lib/encode.glsl"
 
 uniform mat4 gbufferModelView;
@@ -12,6 +16,7 @@ float interleavedGradientNoise(vec2 p) {
 }
 
 void main() {
+	RS_FRAG_CULL
 	vec2 noisePos = gl_FragCoord.xy;
 	#ifdef TAA
 	noisePos += 5.588238 * float(frameCounter & 63);

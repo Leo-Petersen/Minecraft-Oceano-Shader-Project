@@ -32,7 +32,7 @@ uniform mat4 gbufferModelViewInverse;
 #ifdef wavingFoliage
 #include "/lib/vertexDisplacement.glsl"
 #endif
-#ifdef TAA
+#if defined TAA || defined RENDER_SCALED
 #include "/lib/jitter.glsl"
 #endif
 
@@ -63,6 +63,9 @@ void main() {
 	gl_Position = gl_ProjectionMatrix * gbufferModelView * vec4(viewpos, 1.0);
     #ifdef TAA
 	gl_Position.xy = taaJitter(gl_Position.xy,gl_Position.w);
+	#endif
+    #ifdef RENDER_SCALED
+	gl_Position.xy = rsScaleClip(gl_Position.xy, gl_Position.w);
 	#endif
     
 	texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;

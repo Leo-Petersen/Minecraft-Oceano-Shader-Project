@@ -1,4 +1,8 @@
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 #include "/lib/encode.glsl"
 
 uniform float far;
@@ -9,6 +13,7 @@ varying vec3  worldpos;
 varying vec4  glcolor;
 
 void main() {
+    RS_FRAG_CULL
     if (length(worldpos.xz - cameraPosition.xz) < far) discard;
 
     if (glcolor.a < 0.1) discard;

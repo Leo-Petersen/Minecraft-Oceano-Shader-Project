@@ -3,6 +3,7 @@
 #include "/lib/voxel_settings.glsl"
 #include "/lib/settings.glsl"
 #include "/lib/encode.glsl"
+#include "/lib/jitterSeq.glsl"
 
 // for Material Reflections
 // colortex4: .rgb = reflection environment, .a = packed albedo
@@ -246,12 +247,8 @@ void main() {
         vec3 snapSrcPos = worldPos;
         #ifdef TAA
         if (!fromDH) {
-            const vec2 taaJitterSeq[8] = vec2[8](
-                vec2( 0.5,  -0.333333), vec2(-0.25,  0.333333),
-                vec2( 0.75,  0.111111), vec2( 0.125, -0.777778),
-                vec2(-0.375, 0.555556), vec2( 0.625, -0.111111),
-                vec2(-0.125, 0.777778), vec2( 0.875, -0.555556));
-            vec2 uvJitter = 0.5 * taaJitterSeq[frameCounter & 7] / vec2(viewWidth, viewHeight);
+            // this frame's jitter in buffer uv, half a rendered pixel at any render scale
+            vec2 uvJitter = 0.5 * taaJitterOffset(frameCounter) / vec2(viewWidth, viewHeight);
 
             bool dhUnused;
             vec3 viewUnjit = reconstructViewPos(texcoord - uvJitter, Depth, dhUnused);
@@ -1004,6 +1001,12 @@ void main() {
     float blockFog = clamp(pow(length(worldPos.xz) / 5.0, 0.5), 0.0, 1.0);
     if (isEyeInWater == 2) color.rgb = mix(color.rgb, vec3(1.0, 0.15, 0.0), blockFog);
     if (isEyeInWater == 3) color.rgb = mix(color.rgb, vec3(0.5, 0.6, 0.8), blockFog * 2.0);
+
+    // a NaN, inf or negative colour here turned into black splotches under water (the blur in composite2 spreads it)
+    // NaN fails every comparison so this catches it, a dim albedo for one frame isn't visible
+    if (!(all(lessThan(abs(color), vec3(1e20))) && min(color.r, min(color.g, color.b)) >= 0.0)) {
+        color = (all(lessThan(abs(albedo), vec3(1e20))) ? clamp(albedo, 0.0, 1.0) : vec3(0.0)) * 0.05;
+    }
 
 #ifdef materialReflections
 /* DRAWBUFFERS:04 */

@@ -1,5 +1,9 @@
 
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 #include "/lib/encode.glsl"
 
 uniform sampler2D texture;
@@ -32,6 +36,7 @@ float Bayer4(vec2 a)  { return Bayer2(0.5 * a) * 0.25 + Bayer2(a); }
 float Bayer8(vec2 a)  { return Bayer4(0.5 * a) * 0.25 + Bayer2(a); }
 
 void main() {
+    RS_FRAG_CULL
 
     // float dither = Bayer8(gl_FragCoord.xy);
     // float minDist = (dither - 0.75) * 16.0 + far;

@@ -33,7 +33,7 @@ attribute vec4 mc_midTexCoord;
 #define diagonal4(mat) vec4((mat)[0].x, (mat)[1].y, (mat)[2].zw)
 #define projMAD4(mat, v) (diagonal4(mat) * (v.xyzz) + (mat)[3].xyzw)
 
-#ifdef TAA
+#if defined TAA || defined RENDER_SCALED
 #include "/lib/jitter.glsl"
 #endif
 
@@ -81,6 +81,9 @@ void main() {
 	
     #ifdef TAA
 	gl_Position.xy = taaJitter(gl_Position.xy,gl_Position.w);
+	#endif
+    #ifdef RENDER_SCALED
+	gl_Position.xy = rsScaleClip(gl_Position.xy, gl_Position.w);
 	#endif
 
 	vec2 midcoord = (gl_TextureMatrix[0] * mc_midTexCoord).st;

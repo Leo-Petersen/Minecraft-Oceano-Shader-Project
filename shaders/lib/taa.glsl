@@ -77,6 +77,85 @@ vec3 taaClipBox(vec3 history, vec3 boxMin, vec3 boxMax) {
 #define taaHistoryStatic 0.92 // history weight when still
 #define taaHistoryMoving 0.82 // history weight when moving fast
 
+#ifdef RENDER_SCALED
+// TAA Upsampling //
+// colortex0 = this frame at render res (bottom left rsSize pixels), colortex7 = full res history
+// each rendered pixel is a sample at its centre minus the jitter, the 3x3 around an output pixel are weighted by how
+// close they landed (Blackman-Harris as a gaussian, same as UE4 TAAU) and the history fills in between them
+uniform int frameCounter;
+#include "/lib/jitterSeq.glsl"
+
+#define taauKernel 2.29 // Blackman-Harris fit, distance in output pixels
+
+void main(){
+    vec2  view   = vec2(viewWidth, viewHeight);
+    vec2  rSize  = rsSize;
+    vec2  rScale = rSize / view;   // rendered pixels per output pixel
+    ivec2 rMax   = ivec2(rSize) - 1;
+    float temp   = texture2DLod(colortex7, texcoord.xy, 0).r;
+
+    // this output pixel in rendered pixels, and where this frame's samples landed
+    vec2  p    = texcoord * rSize;
+    vec2  J    = 0.5 * taaJitterOffset(frameCounter);   // same offset the gbuffers added, in rendered pixels
+    ivec2 base = ivec2(floor(p + J));                    // sample nearest to p
+
+    vec3  sumC = vec3(0.0);
+    float sumW = 0.0;
+    float wMax = 0.0;
+    vec3  m1 = vec3(0.0), m2 = vec3(0.0);
+    vec3  nMin = vec3( 1e9), nMax = vec3(-1e9);
+    float zCenter = 1.0;   // nearest sample
+    float zNear   = 1.0;   // closest surface around, not the hand, for the reprojection
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            ivec2 q = clamp(base + ivec2(x, y), ivec2(0), rMax);
+            vec3  c = taaToYCoCg(texelFetch(colortex0, q, 0).rgb);
+            vec2  d = (vec2(q) + 0.5 - J - p) / rScale;   // where this sample really is, in output pixels
+            float w = exp(-taauKernel * dot(d, d));
+            sumC += c * w;
+            sumW += w;
+            wMax  = max(wMax, w);
+            m1 += c;
+            m2 += c * c;
+            nMin = min(nMin, c);
+            nMax = max(nMax, c);
+            float z = texelFetch(depthtex1, q, 0).r;
+            if (x == 0 && y == 0) zCenter = z;
+            if (z >= 0.56) zNear = min(zNear, z);
+        }
+    }
+    // the nearest sample is at most ~0.71 rendered pixels away, so sumW stays above ~0.01 even at 50%
+    vec3 cur = sumC / sumW;
+
+    // variance box, never bigger than the neighbourhood min/max
+    vec3 mu    = m1 / 9.0;
+    vec3 sigma = sqrt(max(m2 / 9.0 - mu * mu, 0.0));
+    vec3 boxMin = max(mu - taaVarianceGamma * sigma, nMin);
+    vec3 boxMax = min(mu + taaVarianceGamma * sigma, nMax);
+
+    // the hand stays put on screen, everything else reprojects at the closest depth so edges don't ghost
+    bool  isHand  = zCenter < 0.56;
+    vec2  prvcoord = isHand ? texcoord.xy : reprojection(vec3(texcoord.xy, zNear));
+    bool  validReproj = prvcoord.x > 0.0 && prvcoord.x < 1.0 && prvcoord.y > 0.0 && prvcoord.y < 1.0;
+
+    vec3 outC = cur;   // no history, just this frame
+    if (validReproj) {
+        vec3 history = taaClipBox(taaToYCoCg(taaHistory(prvcoord)), boxMin, boxMax);
+
+        vec2  velocity    = (texcoord.xy - prvcoord) * view;
+        float blendfactor = isHand ? taaHistoryMoving
+                                   : mix(taaHistoryStatic, taaHistoryMoving, clamp(length(velocity) / 16.0, 0.0, 1.0));
+        // a sample right on this pixel counts fully, one that landed between pixels less, the history fills in
+        float alpha = (1.0 - blendfactor) * wMax;
+        outC = mix(history, cur, alpha);
+    }
+    vec3 color = taaFromYCoCg(outC);
+
+/* DRAWBUFFERS:07 */
+    gl_FragData[0] = vec4(color,1.0);
+    gl_FragData[1] = vec4(temp,color);
+}
+#else
 void main(){
     vec3 color = texture2DLod(colortex0,texcoord.xy,0).rgb;
     float temp = texture2DLod(colortex7,texcoord.xy,0).r;
@@ -124,3 +203,4 @@ void main(){
     gl_FragData[0] = vec4(color,1.0);
     gl_FragData[1] = vec4(temp,color);
 }
+#endif

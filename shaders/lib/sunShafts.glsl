@@ -23,6 +23,7 @@ vec2 sunShaftScreen(out float gate) {
     return sunScreen;
 }
 
+// uv and sunScreen are screen uv, the reads go to the rendered region
 vec3 sunShaftMarch(vec2 uv, vec2 sunScreen) {
     vec2 delta = (uv - sunScreen) * (sunShaftDensity / float(sunShaftSamples));
     vec2 pos = uv;
@@ -31,7 +32,7 @@ vec3 sunShaftMarch(vec2 uv, vec2 sunScreen) {
 
     for (int i = 0; i < sunShaftSamples; i++) {
         pos -= delta;
-        vec2 sp = clamp(pos, 0.0, 1.0);
+        vec2 sp = rsScreenTap(clamp(pos, 0.0, 1.0));
 
         float skyMask = step(0.9999, textureLod(depthtex0, sp, 0.0).r);
         #ifdef DISTANT_HORIZONS

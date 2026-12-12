@@ -2,7 +2,11 @@
 // reprojects last frame's fog, clamps it to this frame's neighbourhood and blends
 layout(local_size_x = 16, local_size_y = 16) in;
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+const vec2 workGroupsRender = vec2(RS_WG_FOG, RS_WG_FOG);
+#else
 const vec2 workGroupsRender = vec2(volFogScale, volFogScale);
+#endif
 
 uniform sampler2D depthtex0;
 #ifdef DISTANT_HORIZONS
@@ -53,7 +57,12 @@ void main() {
 #ifdef BNC_COPY
     {
         ivec2 blp = ivec2(gl_GlobalInvocationID.xy);
-        if (all(lessThan(blp, ivec2(ceil(vec2(viewWidth, viewHeight) * volFogScale)))))
+        #ifdef RENDER_SCALED
+        ivec2 bncN = ivec2(ceil(rsSize * volFogScale));   // same as bncSize()
+        #else
+        ivec2 bncN = ivec2(ceil(vec2(viewWidth, viewHeight) * volFogScale));
+        #endif
+        if (all(lessThan(blp, bncN)))
             imageStore(bncHist_img, blp, texelFetch(bncCurSampler, blp, 0));
     }
 #endif
@@ -102,7 +111,7 @@ void main() {
     vec4 padT = (mxT - mnT) * mix(0.25, 0.5, farF) + 1e-4;
 
     // reproject the centre pixel
-    vec2 uv   = (vec2(src) + 0.5) / vec2(viewWidth, viewHeight);
+    vec2 uv   = rsToScreen((vec2(src) + 0.5) / vec2(viewWidth, viewHeight));   // screen uv
     vec4 vFar = gbufferProjectionInverse * vec4(uv * 2.0 - 1.0, 1.0, 1.0);
     vec3 viewK = vFar.xyz / vFar.w;
     viewK /= -viewK.z;

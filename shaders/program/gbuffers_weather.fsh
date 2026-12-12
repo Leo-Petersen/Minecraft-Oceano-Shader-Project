@@ -1,4 +1,8 @@
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 
 uniform sampler2D texture;
 uniform int biome_precipitation;
@@ -9,6 +13,7 @@ varying float viewDist;
 varying vec4  glcolor;
 
 void main() {
+	RS_FRAG_CULL
 	vec4 tex = texture2D(texture, texcoord) * glcolor;
 
 	bool  snow  = biome_precipitation == 2;

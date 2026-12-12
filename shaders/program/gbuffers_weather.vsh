@@ -19,6 +19,9 @@ varying vec4  glcolor;
 
 void main() {
 	gl_Position = ftransform();
+	#ifdef RENDER_SCALED
+	gl_Position.xy = rsScaleClip(gl_Position.xy, gl_Position.w);
+	#endif
 	texcoord = (gl_TextureMatrix[0] * gl_MultiTexCoord0).xy;
 	glcolor  = gl_Color;
 

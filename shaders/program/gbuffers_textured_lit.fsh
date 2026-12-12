@@ -1,5 +1,9 @@
 
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 #include "/lib/encode.glsl"
 
 uniform sampler2D texture;
@@ -10,6 +14,7 @@ varying vec2 texcoord;
 varying vec4 glcolor;
 
 void main() {
+	RS_FRAG_CULL
 	vec4 color = texture2D(texture, texcoord) * glcolor;
 	
 	vec3 upNormal = normalize(gbufferModelView[1].xyz);

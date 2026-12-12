@@ -1,7 +1,11 @@
 // Volumetric fog march, half res, resolved in composite1.csh, applied in composite3
 layout(local_size_x = 16, local_size_y = 16) in;
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+const vec2 workGroupsRender = vec2(RS_WG_FOG, RS_WG_FOG);
+#else
 const vec2 workGroupsRender = vec2(volFogScale, volFogScale);
+#endif
 
 uniform sampler2D depthtex0;
 #ifdef DISTANT_HORIZONS
@@ -80,7 +84,7 @@ void main() {
     // full res pixel this texel stands for
     ivec2 src    = volFogSrc(lp);
     float sceneZ = volFogViewZ(src);   // 1e6 for sky
-    vec2  uv     = (vec2(src) + 0.5) / vec2(viewWidth, viewHeight);
+    vec2  uv     = rsToScreen((vec2(src) + 0.5) / vec2(viewWidth, viewHeight));   // screen uv
 
     // IGN, shifted every frame
     vec2 noisePos = vec2(lp) + 5.588238 * float(frameCounter & 63);

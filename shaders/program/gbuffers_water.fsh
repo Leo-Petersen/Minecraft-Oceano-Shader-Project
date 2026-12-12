@@ -72,6 +72,7 @@ float Bayer4(vec2 a)  { return Bayer2(0.5 * a) * 0.25 + Bayer2(a); }
 float Bayer8(vec2 a)  { return Bayer4(0.5 * a) * 0.25 + Bayer2(a); }
 
 void main() {
+	RS_FRAG_CULL
 	
 	#ifdef DISTANT_HORIZONS
     float dither = Bayer8(gl_FragCoord.xy);
@@ -100,9 +101,9 @@ void main() {
 	}
 	#endif
 
-	float pbrSmoothness = textureGrad(specular, surfUV, dFdxy[0], dFdxy[1]).r;
+	float pbrSmoothness = textureGrad(specular, surfUV, dFdxyTex[0], dFdxyTex[1]).r;
 	
-	vec3 fragpos = toNDC(vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z));
+	vec3 fragpos = toNDC(vec3(rsFragScreenUV, gl_FragCoord.z));
 	
 	float rawSkyLight = lmcoord.t;
 	float rawTorchLight = lmcoord.s;
@@ -115,7 +116,7 @@ void main() {
 	float processedTorchLight = processTorchLight(rawTorchLight, rawSkyLight, processedSkyLight, 
 	                                               handlight, darknessLightFactor);
 
-	vec4 color = (iswater > 0.5) ? vec4(0.0) : textureGrad(texture, surfUV, dFdxy[0], dFdxy[1]) * glcolor;
+	vec4 color = (iswater > 0.5) ? vec4(0.0) : textureGrad(texture, surfUV, dFdxyTex[0], dFdxyTex[1]) * glcolor;
 	vec3 albedo = color.rgb;
 
 	// Water Lighting //
@@ -225,7 +226,7 @@ void main() {
 	// Reflections and normal map for water and glass //
 	vec3 glassNormal = viewNormal;
 	if (isglass > 0.5 || isice > 0.5 || ishoney > 0.5) {
-		vec4 normalRaw = textureGrad(normals, surfUV, dFdxy[0], dFdxy[1]);
+		vec4 normalRaw = textureGrad(normals, surfUV, dFdxyTex[0], dFdxyTex[1]);
 		vec2 normalXY = normalRaw.rg * 2.0 - 1.0;
 		vec3 normalData = vec3(normalXY, sqrt(max(1.0 - dot(normalXY, normalXY), 0.0)));
 		glassNormal = normalize(normalData * tbnMatrix);
@@ -295,7 +296,7 @@ void main() {
 		color.a = 0.96; // temp fix to stop ice looking weird
 	}
 
-	float sssBlue = textureGrad(specular, surfUV, dFdxy[0], dFdxy[1]).b * 255.0;
+	float sssBlue = textureGrad(specular, surfUV, dFdxyTex[0], dFdxyTex[1]).b * 255.0;
 	float labSSS  = sssBlue >= 65.0 ? (sssBlue - 65.0) / 190.0 : 0.0;
 	if (labSSS < 0.01) {
 		if      (isglass > 0.5) labSSS = 0.5;

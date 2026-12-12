@@ -1,4 +1,8 @@
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 
 #ifdef defaultClouds
     uniform sampler2D texture;
@@ -14,6 +18,7 @@
 #endif
 
 void main() {
+    RS_FRAG_CULL
     #ifdef defaultClouds
     	float timeFactor = 1.0 * (time[0]) +  
                            1.0 * (time[1]) +

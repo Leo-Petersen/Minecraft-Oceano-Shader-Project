@@ -24,16 +24,25 @@
 #endif
 
 // fog resolution, the images stay half size and low res only uses the top left part
+// with render scale the grid only covers the rendered region
+#ifdef RENDER_SCALED
+ivec2 volFogSize() { return ivec2(ceil(rsSize * volFogScale)); }
+// buffer pixel a fog texel stands for
+ivec2 volFogSrc(ivec2 lp) {
+    return min(ivec2((vec2(lp) + 0.5) / volFogScale), ivec2(rsSize) - 1);
+}
+#else
 ivec2 volFogSize() { return ivec2(ceil(vec2(viewWidth, viewHeight) * volFogScale)); }
 // full res pixel a fog texel stands for
 ivec2 volFogSrc(ivec2 lp) {
     return min(ivec2((vec2(lp) + 0.5) / volFogScale), ivec2(viewWidth, viewHeight) - 1);
 }
+#endif
 
 // View depth of a full-res pixel, vanilla or DH
 // uses the real projection matrices, the old near/far version caused a harsh line at the DH border
 float volFogViewZ(ivec2 px) {
-    vec2  uv = (vec2(px) + 0.5) / vec2(viewWidth, viewHeight);
+    vec2  uv = rsToScreen((vec2(px) + 0.5) / vec2(viewWidth, viewHeight));   // screen uv for the projection
     float d  = texelFetch(depthtex0, px, 0).r;
     #ifdef DISTANT_HORIZONS
     if (d >= 1.0) {

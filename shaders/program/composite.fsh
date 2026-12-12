@@ -100,7 +100,7 @@ void main() {
 	vec4 viewPos = vec4(reconstructViewPos(texcoord, Depth, fromDH), 1.0);
 	vec3 worldPos = mat3(gbufferModelViewInverse) * viewPos.xyz + gbufferModelViewInverse[3].xyz;
 
-	vec4 screenPos1 = vec4(texcoord, Depth1, 1.0);
+	vec4 screenPos1 = vec4(rsToScreen(texcoord), Depth1, 1.0);   // texcoord is buffer uv
     vec4 viewPos1 = gbufferProjectionInverse * (screenPos1 * 2.0 - 1.0);
     viewPos1 /= viewPos1.w;
     vec3 worldPos1 = mat3(gbufferModelViewInverse) * viewPos1.xyz 
@@ -194,7 +194,7 @@ void main() {
 	float sunAboveHorizon = smoothstep(-0.02, 0.04, sunElevation);
 	float discGate = max(sunAboveHorizon, atmMoon);
 	#ifdef screenSunGlare
-	float visibleSun = float(texture2D(depthtex1, lightPos + 0.5).r >= 1.0);
+	float visibleSun = float(texture2D(depthtex1, rsScreenTap(lightPos + 0.5)).r >= 1.0);   // sun position is screen uv
 	vec3 finalGlare = (screensunGlare) * sunStr * (1.0 - ((time2[1].y)*wxRain)) * transitionFade * float(isEyeInWater == 0) * visibleSun * transitionFade * discGate;
 	#else
 	vec3 finalGlare = vec3(0.0);

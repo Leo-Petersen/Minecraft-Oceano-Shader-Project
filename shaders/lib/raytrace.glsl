@@ -29,20 +29,28 @@ vec3 rtScreenToView(vec3 s) {
     return v.xyz / v.w;
 }
 
+// how much a hit counts, 0 at the screen edge. Rays go up to 5% past the edge, where the old 1 - pow(dist, f)
+// went negative and pushed the reflection below zero (black)
+float rtEdgeFade(vec2 coord, float f) {
+    return clamp(1.0 - pow(min(max(abs(coord.x - 0.5), abs(coord.y - 0.5)) * 2.0, 1.0), f), 0.0, 1.0);
+}
+
 float computeDistance(vec2 coord) {
     return max(abs(coord.x - 0.5), abs(coord.y - 0.5)) * 2.0;
 }
 
+// the march runs in screen uv, every texture read goes through rsScreenTap to land in the rendered region
 bool sampleSurfaceViewPos(vec2 uv, out vec3 samplePosition, out bool outIsDH) {
     outIsDH = false;
-    float vDepth = texture2D(depthtex1, uv).r;
+    vec2 tuv = rsScreenTap(uv);
+    float vDepth = texture2D(depthtex1, tuv).r;
     // <0.56 is the players hand, march past it
     if (vDepth < 1.0 && vDepth >= 0.56) {
         samplePosition = rtScreenToView(vec3(uv, vDepth));
         return true;
     }
     #ifdef DISTANT_HORIZONS
-    float dDepth = texture2D(dhDepthTex1, uv).r;
+    float dDepth = texture2D(dhDepthTex1, tuv).r;
     if (dDepth < 1.0) {
         samplePosition = normalizedVec3(dhProjectionInverse * normalizedVec4(vec3(uv, dDepth) * 2.0 - 1.0));
         outIsDH = true;
@@ -53,7 +61,7 @@ bool sampleSurfaceViewPos(vec2 uv, out vec3 samplePosition, out bool outIsDH) {
 }
 
 bool rtIsWater(vec2 uv) {
-    float m = texture2D(colortex2, uv).p;
+    float m = texture2D(colortex2, rsScreenTap(uv)).p;
     return m > 0.08 && m < 0.10;
 }
 
@@ -86,8 +94,8 @@ vec4 raytrace(vec3 skyColor, vec3 fragmentPos, vec3 normal, float fresnelView) {
             if (error < dynamicThreshold && !rtIsWater(position.st)) {
                 stepCount++;
                 if (stepCount >= maxRefinements) {
-                    color = textureLod(colortex0, position.st, 0.0);
-                    color.a = 1.0 - pow(computeDistance(position.st), fresnelView);
+                    color = textureLod(colortex0, rsScreenTap(position.st), 0.0);
+                    color.a = rtEdgeFade(position.st, fresnelView);
                     break;
                 }
                 fragmentPos = oldPosition;
@@ -136,10 +144,10 @@ vec4 raytrace(vec3 skyColor, vec3 fragmentPos, vec3 normal, float fresnelView, o
             if (error < dynamicThreshold && !rtIsWater(position.st)) {
                 stepCount++;
                 if (stepCount >= maxRefinements) {
-                    color = textureLod(colortex0, position.st, 0.0);
-                    color.a = 1.0 - pow(computeDistance(position.st), fresnelView);
+                    color = textureLod(colortex0, rsScreenTap(position.st), 0.0);
+                    color.a = rtEdgeFade(position.st, fresnelView);
                     hitUV = position.st; 
-                    hitDepth = sampleIsDH ? 1.0 : texture2D(depthtex1, position.st).r;
+                    hitDepth = sampleIsDH ? 1.0 : texture2D(depthtex1, rsScreenTap(position.st)).r;
                     hitViewPos = samplePosition;
                     break;
                 }
@@ -172,14 +180,14 @@ vec4 raytracePuddles(vec3 skyColor, vec3 fragmentPos, vec3 normal, float fresnel
         if (any(lessThan(position, vec3(0.0))) || any(greaterThan(position, vec3(1.0)))) {
             break;
         }
-        float sampleDepth = texture2D(depthtex1, position.st).r;
+        float sampleDepth = texture2D(depthtex1, rsScreenTap(position.st)).r;
         vec3 samplePosition = rtScreenToView(vec3(position.st, sampleDepth));
         float error = abs(fragmentPos.z - samplePosition.z);
         if (error < pow(stepLen, 1.35) && sampleDepth < 1.0) {
             stepCount++;
             if (stepCount >= maxRefinements) {
-                color = textureLod(colortex0, position.st, 0.0);
-                color.a = 1.0 - pow(computeDistance(position.st), fresnelView);
+                color = textureLod(colortex0, rsScreenTap(position.st), 0.0);
+                color.a = rtEdgeFade(position.st, fresnelView);
                 break;
             }
             fragmentPos = oldPosition;

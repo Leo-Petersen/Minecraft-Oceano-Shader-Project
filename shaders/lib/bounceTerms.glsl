@@ -5,7 +5,12 @@
 #ifndef BOUNCE_TERMS_INCLUDED
 #define BOUNCE_TERMS_INCLUDED
 
+// covers the rendered region only with render scale
+#ifdef RENDER_SCALED
+ivec2 bncSize() { return ivec2(ceil(rsSize * volFogScale)); }
+#else
 ivec2 bncSize() { return ivec2(ceil(vec2(viewWidth, viewHeight) * volFogScale)); }
+#endif
 
 // received and covered packed as a whole number, 10 bits each
 vec4 bncPack(vec3 flux, float received, float covered, float z) {
@@ -25,8 +30,12 @@ void bncUnpack(vec4 v, out vec3 flux, out float received, out float covered) {
 float bncDistort(vec2 pos) { return 1.0 / ((1.0 - shadowDistortion) + length(pos) * shadowDistortion); }
 
 void bncCompute(ivec2 lp) {
+    #ifdef RENDER_SCALED
+    ivec2 src = min(ivec2((vec2(lp) + 0.5) / volFogScale), ivec2(rsSize) - 1);
+    #else
     ivec2 src = min(ivec2((vec2(lp) + 0.5) / volFogScale), ivec2(viewWidth, viewHeight) - 1);
-    vec2  uv  = (vec2(src) + 0.5) / vec2(viewWidth, viewHeight);
+    #endif
+    vec2  uv  = rsToScreen((vec2(src) + 0.5) / vec2(viewWidth, viewHeight));   // screen uv
     float z   = texelFetch(depthtex1, src, 0).r;
     if (z >= 1.0 || z < 0.56) {   // sky, DH, hand
         imageStore(bncCur_img, lp, vec4(1.0, 1.0, 0.0, -1.0));

@@ -27,8 +27,14 @@ vec3 bloomSource(ivec2 coord) {
     if (any(isnan(c)) || any(isinf(c))) c = vec3(0.0);
     float b = bloomLuma(c);
     float w = smoothstep(0.6, 1.0, b);
-    if (texelFetch(depthtex0, coord, 0).r < 1.0) {
-        float em = texelFetch(colortex13, coord, 0).r;
+    // colortex0 is full res after TAA, depth and emission are still at render res
+    #ifdef RENDER_SCALED
+    ivec2 rc = min(ivec2((vec2(coord) + 0.5) * rsScale), ivec2(rsSize) - 1);
+    #else
+    ivec2 rc = coord;
+    #endif
+    if (texelFetch(depthtex0, rc, 0).r < 1.0) {
+        float em = texelFetch(colortex13, rc, 0).r;
         if (em > 0.01) {
             float t = 0.6 - em * 0.4;
             w = smoothstep(t, 1.0, b) * (1.0 + em * 5.0);

@@ -35,6 +35,7 @@ float Bayer8(vec2 a)  { return Bayer4(0.5 * a) * 0.25 + Bayer2(a); }
 
 
 void main() {
+    RS_FRAG_CULL
     vec2 uv = gl_FragCoord.xy / vec2(viewWidth, viewHeight);
 
     if (texture2D(depthtex1, uv).r < 1.0) discard;

@@ -1,5 +1,9 @@
 
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 
 uniform sampler2D lightmap;
 uniform sampler2D texture;
@@ -25,23 +29,24 @@ varying mat3 tbnMatrix;
 #include "/lib/encode.glsl"
 
 void main() {
+	RS_FRAG_CULL
 	#ifdef Parallax
     vec2 parallaxedUV = calcParallax();
 	#else
 	vec2 parallaxedUV = texcoord;
 	#endif
 
-	vec4 color = textureGrad(texture, parallaxedUV, dFdxy[0], dFdxy[1]) * glcolor;
+	vec4 color = textureGrad(texture, parallaxedUV, dFdxyTex[0], dFdxyTex[1]) * glcolor;
 	if (color.a < 0.1) discard;
 
-	vec4 specularData = textureGrad(specular, parallaxedUV, dFdxy[0], dFdxy[1]);
+	vec4 specularData = textureGrad(specular, parallaxedUV, dFdxyTex[0], dFdxyTex[1]);
 	vec2 specularMap = specularData.rg;
 	float emission = specularData.a < 1.0 ? clamp(specularData.a * 1.004 - 0.004, 0.0, 1.0) : 0.0;
 
 	float specularBlue = specularData.b * 255.0;
 	float labSSS = specularBlue < 65.0 ? 0.0 : (specularBlue - 65.0) / 190.0 * 0.6;
 
-	vec4 normalRaw = textureGrad(normals, parallaxedUV, dFdxy[0], dFdxy[1]);
+	vec4 normalRaw = textureGrad(normals, parallaxedUV, dFdxyTex[0], dFdxyTex[1]);
 	
 	// LabPBR: RG = encoded normal XY, B = AO, A = height
 	vec2 normalXY = normalRaw.rg * 2.0 - 1.0;

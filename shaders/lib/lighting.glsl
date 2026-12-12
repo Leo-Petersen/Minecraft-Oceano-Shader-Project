@@ -119,8 +119,9 @@ float aoGetLinearDepth(float depth) {
     return -zw.x / zw.y;
 }
 
-// view position reconstruction
+// view position reconstruction, screenPos.xy is buffer uv
 vec3 aoGetViewPos(vec3 screenPos) {
+    screenPos.xy = rsToScreen(screenPos.xy);
     vec4 viewPos = gbufferProjectionInverse * (vec4(screenPos, 1.0) * 2.0 - 1.0);
     return viewPos.xyz / viewPos.w;
 }
@@ -192,6 +193,7 @@ float ambientOcclusion(sampler2D depthTexture) {
     float distanceScale = max(uncappedDist, 2.5);
     float fovScale = gbufferProjection[1][1] / 1.37;
     vec2 scale = radius * aoRadius * 2 * vec2(1.0 / aspectRatio, 1.0) * fovScale / distanceScale;
+    scale = rsToBuffer(scale);   // screen uv offsets to buffer uv
     float differenceScale = uncappedDist / distanceScale;
 
     vec2 baseOffset = vec2(cos(IGN * 6.28), sin(IGN * 6.28));

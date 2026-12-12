@@ -13,6 +13,9 @@ uniform sampler2D amSampler;   // am_img, texel 24 = exposure
 uniform float viewWidth;
 uniform float viewHeight;
 uniform float frameTime;
+#if defined DOF && defined RENDER_SCALED
+uniform sampler2D depthtex0;
+#endif
 
 layout(rgba32f) uniform image2D am_img;
 
@@ -20,6 +23,16 @@ shared float sLog[256];
 shared float sW[256];
 
 void main() {
+#if defined DOF && defined RENDER_SCALED
+    // centre depth for the DOF focus, what centerDepthSmooth does but at the middle of the rendered region
+    // eased with a 1 s half life like Iris' default centerDepthHalflife
+    if (gl_LocalInvocationIndex == 0u) {
+        float zNow = texelFetch(depthtex0, ivec2(rsSize * 0.5), 0).r;
+        vec2  prevZ = texelFetch(amSampler, ivec2(25, 0), 0).rg;
+        float zOut  = prevZ.g > 0.5 ? mix(zNow, prevZ.r, exp2(-clamp(frameTime, 0.0, 1.0) / 1.0)) : zNow;
+        imageStore(am_img, ivec2(25, 0), vec4(zOut, 1.0, 0.0, 0.0));
+    }
+#endif
 #ifdef autoExposure
     uint  id = gl_LocalInvocationIndex;
     vec2  px = 1.0 / vec2(viewWidth, viewHeight);

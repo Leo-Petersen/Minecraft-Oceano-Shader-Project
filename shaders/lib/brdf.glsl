@@ -64,7 +64,7 @@ vec3 cookTorranceGGXBRDF(vec3 albedo, vec2 specularMap, float skyMap, vec3 sunCo
     vec3 dNdy = dFdy(viewNormal);
     float normalVariance = specularAAStrength * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
 
-    vec3 ClipSpace = vec3(texcoord, Depth) * 2.0 - 1.0;
+    vec3 ClipSpace = vec3(rsToScreen(texcoord), Depth) * 2.0 - 1.0;   // texcoord is buffer uv
     vec4 ViewW     = gbufferProjectionInverse * vec4(ClipSpace, 1.0);
     vec3 View      = ViewW.xyz / ViewW.w;
     vec3 eyeNormal = normalize(-View);

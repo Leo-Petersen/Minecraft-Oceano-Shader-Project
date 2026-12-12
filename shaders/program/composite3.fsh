@@ -194,15 +194,16 @@ vec4 vcSampleCatmullRom(sampler2D tex, vec2 uv, vec2 texSize) {
 	vec2 texPos3  = (texPos1 + 2.0) / texSize;
 	vec2 texPos12 = (texPos1 + offset12) / texSize;
 
-	vec4 s00 = texture2D(tex, vec2(texPos0.x,  texPos0.y));
-	vec4 s10 = texture2D(tex, vec2(texPos12.x, texPos0.y));
-	vec4 s20 = texture2D(tex, vec2(texPos3.x,  texPos0.y));
-	vec4 s01 = texture2D(tex, vec2(texPos0.x,  texPos12.y));
-	vec4 s11 = texture2D(tex, vec2(texPos12.x, texPos12.y));
-	vec4 s21 = texture2D(tex, vec2(texPos3.x,  texPos12.y));
-	vec4 s02 = texture2D(tex, vec2(texPos0.x,  texPos3.y));
-	vec4 s12 = texture2D(tex, vec2(texPos12.x, texPos3.y));
-	vec4 s22 = texture2D(tex, vec2(texPos3.x,  texPos3.y));
+	// uv is buffer uv, taps clamp to the rendered region like clamp to edge
+	vec4 s00 = texture2D(tex, rsClampBuf(vec2(texPos0.x,  texPos0.y)));
+	vec4 s10 = texture2D(tex, rsClampBuf(vec2(texPos12.x, texPos0.y)));
+	vec4 s20 = texture2D(tex, rsClampBuf(vec2(texPos3.x,  texPos0.y)));
+	vec4 s01 = texture2D(tex, rsClampBuf(vec2(texPos0.x,  texPos12.y)));
+	vec4 s11 = texture2D(tex, rsClampBuf(vec2(texPos12.x, texPos12.y)));
+	vec4 s21 = texture2D(tex, rsClampBuf(vec2(texPos3.x,  texPos12.y)));
+	vec4 s02 = texture2D(tex, rsClampBuf(vec2(texPos0.x,  texPos3.y)));
+	vec4 s12 = texture2D(tex, rsClampBuf(vec2(texPos12.x, texPos3.y)));
+	vec4 s22 = texture2D(tex, rsClampBuf(vec2(texPos3.x,  texPos3.y)));
 
 	vec4 r = s00 * w0.x  * w0.y  + s10 * w12.x * w0.y  + s20 * w3.x * w0.y
 	       + s01 * w0.x  * w12.y + s11 * w12.x * w12.y + s21 * w3.x * w12.y
@@ -229,16 +230,16 @@ vec4 vcSampleCatmullRom(sampler2D tex, vec2 uv, vec2 texSize) {
 
 vec3 netherHaze(vec3 color, vec2 uv, float heat, float dist) {
 	float t = frameTimeCounter * heatHazeSpeed;
-	vec2  nUV = uv * heatHazeScale;
+	vec2  nUV = rsToScreen(uv) * heatHazeScale;   // uv is buffer uv, the wobble pattern stays in screen space
 	vec2  riseScroll = vec2(t * 0.15, -t);
 	float wx = vcNoise(nUV + riseScroll) - 0.5;
 	float wy = vcNoise(nUV + riseScroll * 0.8 + 3.7) - 0.5;
 	vec2  wobble = vec2(wx, wy);
 
 	float amount = heat * clamp(dist / 24.0, 0.0, 0.6) * heatHazeStrength * 2;
-	vec2  offset = wobble * amount * 0.01;
+	vec2  offset = rsToBuffer(wobble * amount * 0.01);
 
-	return textureLod(colortex0, uv + offset, 0.0).rgb;
+	return textureLod(colortex0, rsClampBuf(uv + offset), 0.0).rgb;
 }
 
 void main() {
@@ -368,13 +369,19 @@ void main() {
 		float fovScale    = gbufferProjection[1][1] / 1.37;
 		vec2  distort     = (waterNormal.xy - viewNormal.xy);
 		distort *= vec2(1.0 / aspectRatio, 1.0) * fovScale / max(length(viewPos.xyz), 8.0);
+		distort  = rsToBuffer(distort);   // screen uv offset to buffer uv
 
 		vec2 newCoord = texcoord + distort;
+		#ifdef RENDER_SCALED
+		vec2 newCoordC = rsClampBuf(newCoord);
+		#else
+		vec2 newCoordC = clamp(newCoord, vec2(0.001), vec2(0.999));
+		#endif
 
-		float destMat   = texture2D(colortex2, clamp(newCoord, vec2(0.001), vec2(0.999))).p;
+		float destMat   = texture2D(colortex2, newCoordC).p;
 		float destWater = float(destMat > 0.08 && destMat < 0.10);
 
-		vec2 refractCoord = (destWater > 0.5) ? clamp(newCoord, vec2(0.001), vec2(0.999)) : texcoord;
+		vec2 refractCoord = (destWater > 0.5) ? newCoordC : texcoord;
 
 		vec3 refractedColor;
 		{
@@ -602,16 +609,22 @@ void main() {
 				float minDist = max(0.1, 0.01 * length(viewPos.xyz));
 				bool validHit = hitDepth >= 0.0 && dot(toHit, flatN) > minDist;
 				if (validHit) {
-					vec3 hitN = normalize(decodeNormal(texture2D(colortex1, hitUV).st));
+					vec3 hitN = normalize(decodeNormal(texture2D(colortex1, rsScreenTap(hitUV)).st));   // hitUV is screen uv
 					validHit  = dot(hitN, normalize(toHit)) < -0.05;
 				}
 				if (validHit) {
 					float rayLen   = length(toHit);
 					float coneTan  = mat.alpha * reflConeScale;
+					// in rendered pixels, that's what the mips of colortex0 are made of
+					#ifdef RENDER_SCALED
+					float renderHeight = rsSize.y;
+					#else
+					float renderHeight = viewHeight;
+					#endif
 					float radiusPx = coneTan * rayLen / max(-hitViewPos.z, 0.05)
-					               * gbufferProjection[1][1] * 0.5 * viewHeight;
+					               * gbufferProjection[1][1] * 0.5 * renderHeight;
 					float lod = clamp(log2(max(radiusPx, 1.0)), 0.0, 4.0);
-					vec3 hitCol = textureLod(colortex0, hitUV, lod).rgb;
+					vec3 hitCol = textureLod(colortex0, rsLodTap(hitUV, lod), lod).rgb;
 					// a non finite hit pixel counts as a miss instead of turning this pixel black, fixes flashing artifacts at time 6000
 					if (!all(lessThan(abs(hitCol), vec3(1e20)))) { hitCol = envMiss; ssr.a = 0.0; }
 
@@ -673,7 +686,11 @@ void main() {
 		const int UP   = cloudUpscale;
 		const int area = cloudUpscale * cloudUpscale;
 
+		#ifdef RENDER_SCALED
+		ivec2 corner = ivec2(floor(rsSize / float(UP)));   // same corner composite1 marched into
+		#else
 		ivec2 corner = ivec2(floor(vec2(viewWidth, viewHeight) / float(UP)));
+		#endif
 		ivec2 dst = ivec2(gl_FragCoord.xy);
 		ivec2 src = clamp(dst / UP, ivec2(0), corner - 1);     // corner low res texel
 
@@ -728,15 +745,20 @@ void main() {
 		vec3 rp = vcReprojectCloudAt(worldDir, closest, frameTime,
 		            gbufferPreviousModelView, gbufferPreviousProjection,
 		            previousCameraPosition);
-		vec2 prevUV = rp.xy;
+		vec2 prevUV = rp.xy;              // screen uv
+		vec2 prevBuf = rsToBuffer(prevUV); // where it sits in the history buffers
 
-		vec4 history     = vcSampleCatmullRom(colortex11, prevUV, vec2(viewWidth, viewHeight));
-		vec4 historyData = texture2D(colortex10,  prevUV);
+		vec4 history     = vcSampleCatmullRom(colortex11, prevBuf, vec2(viewWidth, viewHeight));
+		vec4 historyData = texture2D(colortex10,  rsClampBuf(prevBuf));
 
 		// Terrain edge disocclusion
 		vec2  hSize = vec2(viewWidth, viewHeight);
+		#ifdef RENDER_SCALED
+		ivec2 hMax  = ivec2(rsSize) - 1;
+		#else
 		ivec2 hMax  = ivec2(hSize) - 1;
-		ivec2 hBase = ivec2(floor(prevUV * hSize - 0.5));
+		#endif
+		ivec2 hBase = ivec2(floor(prevBuf * hSize - 0.5));
 		float ageMin = min(
 			min(mod(texelFetch(colortex10, clamp(hBase + ivec2(0,0), ivec2(0), hMax), 0).g, 64.0),
 			    mod(texelFetch(colortex10, clamp(hBase + ivec2(1,0), ivec2(0), hMax), 0).g, 64.0)),
@@ -762,7 +784,7 @@ void main() {
 		}
 
 		// Velocity gated neighbourhood clamp
-		float uvVel = length(prevUV - texcoord) * max(viewWidth, viewHeight);
+		float uvVel = length(prevUV - rsToScreen(texcoord)) * max(viewWidth, viewHeight);   // screen pixels moved
 		float velFactor = uvVel / (uvVel + 2.0);
 		#if defined NETHER
 		{

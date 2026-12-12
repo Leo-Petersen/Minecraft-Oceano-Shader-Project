@@ -165,11 +165,13 @@
 
 //Post//
     #define TAA
+    #define RENDER_SCALE_PCT 70 // [50 58 67 70 75 80 85 90 100] Internal resolution in percent, TAA upsamples it back to full res
+        #define upscaleSharpness 0.60 // [0.00 0.10 0.20 0.30 0.40 0.50 0.60 0.70 0.80 0.90 1.00] Sharpening after the upsample, only below 100%
     #define ToneMap 1 //[0 1 2 3 5]
     #define vibrantLook // Warmer sun, bluer shade, more colour
         #define acesChromaStrength 0.5 //[0.2 0.3 0.4 0.5 0.6 0.7 0.8 1.0] [ACES Chroma-Preserving] how much real colour is given back to bright areas
         #define highlightRolloff // [ACES] sky beside a low sun fades to white instead of clipping
-    #define exposure 1 //[0 0.05 0.1 0.15 0.2 0.25 0.3 0.35 0.4 0.45 0.5 0.55 0.6 0.65 0.7 0.75 0.8 0.85 0.9 0.95 1 1.05 1.1 1.15 1.2 1.25 1.3 1.35 1.4 1.45 1.5 1.55 1.6 1.65 1.7 1.75 1.8 1.85 1.9 1.95 2]
+    #define exposure 0.95 //[0 0.05 0.1 0.15 0.2 0.25 0.3 0.35 0.4 0.45 0.5 0.55 0.6 0.65 0.7 0.75 0.8 0.85 0.9 0.95 1 1.05 1.1 1.15 1.2 1.25 1.3 1.35 1.4 1.45 1.5 1.55 1.6 1.65 1.7 1.75 1.8 1.85 1.9 1.95 2]
     #define autoExposure // Eye adaptation
     //#define colorTemp
         #define colorTemperature 5700 //[0 1050 1200 1350 1500 1650 1800 1950 2100 2250 2400 2550 2700 2850 3000 3150 3300 3450 3600 3750 3900 4050 4200 4350 4500 4650 4800 4950 5100 5250 5400 5550 5700 5850 6000 6150 6300 6450 6600 6750 6900 7050 7200 7350 7500 7650 7800 7950 8100 8250 8400 8550 8700 8850 9000 9150 9300 9450 9600 9750 9900 10050 10200 10350 10500 10650 10800 10950 11100 11250 11400 11550 11700 11850 12000 12150 12300 12450 12600 12750 12900 13050 13200 13350 13500 13650 13800 13950 14100 14250 14400 14550 14700 14850 15000 15150 15300 15450 15600 15750 15900 16050 16200 16350 16500 16650 16800 16950 17100 17250 17400 17550 17700 17850 18000 18150 18300 18450 18600 18750 18900 19050 19200 19350 19500 19650 19800 19950 20100 20250 20400 20550 20700 20850 21000 21150 21300 21450 21600 21750 21900 22050 22200 22350 22500 22650 22800 22950 23100 23250 23400 23550 23700 23850 24000 24150 24300 24450 24600 24750 24900 25050 25200 25350 25500 25650 25800 25950 26100 26250 26400 26550 26700 26850 27000 27150 27300 27450 27600 27750 27900 28050 28200 28350 28500 28650 28800 28950 29100 29250 29400 29550 29700 29850 30000 30150 30300 30450 30600 30750 30900 31050 31200 31350 31500 31650 31800 31950 32100 32250 32400 32550 32700 32850 33000 33150 33300 33450 33600 33750 33900 34050 34200 34350 34500 34650 34800 34950 35100 35250 35400 35550 35700 35850 36000 36150 36300 36450 36600 36750 36900 37050 37200 37350 37500 37650 37800 37950 38100 38250 38400 38550 38700 38850 39000 39150 39300 39450 39600 39750 39900 40000] Valid from 1000 to 40000 K (and additionally 0 for pure full white)
@@ -275,4 +277,98 @@
     #ifndef NetherShadowMap
         #undef shadowMap        // no sun in the Nether
     #endif
+#endif
+
+
+//// Render Scale ////
+// gbuffers, deferred and composite to composite4 only draw the bottom left rsSize pixels, composite5 (TAA) upsamples it
+// screen uv = 0..1 over the whole screen, for the projection matrices (positions, reprojection, SSR)
+// buffer uv = 0..rsScale, where it is in the textures (texture reads, texelFetch, gl_FragCoord)
+// full screen passes before TAA get texcoord in buffer uv
+#if RENDER_SCALE_PCT < 100
+    #define RENDER_SCALED
+
+    // TAA_PHASES = jitter positions, 8 / scale^2 so every output pixel gets hit
+    // RS_WG_* = workGroupsRender for the half, third and quarter res computes, with a little margin
+    #if RENDER_SCALE_PCT == 50
+        #define RENDER_SCALE 0.50
+        #define TAA_PHASES 32
+        #define RS_WG_HALF 0.26
+        #define RS_WG_THIRD 0.177
+        #define RS_WG_QUARTER 0.135
+    #elif RENDER_SCALE_PCT == 58
+        #define RENDER_SCALE 0.58
+        #define TAA_PHASES 24
+        #define RS_WG_HALF 0.30
+        #define RS_WG_THIRD 0.204
+        #define RS_WG_QUARTER 0.155
+    #elif RENDER_SCALE_PCT == 67
+        #define RENDER_SCALE 0.67
+        #define TAA_PHASES 18
+        #define RS_WG_HALF 0.345
+        #define RS_WG_THIRD 0.234
+        #define RS_WG_QUARTER 0.178
+    #elif RENDER_SCALE_PCT == 75
+        #define RENDER_SCALE 0.75
+        #define TAA_PHASES 15
+        #define RS_WG_HALF 0.385
+        #define RS_WG_THIRD 0.26
+        #define RS_WG_QUARTER 0.198
+    #elif RENDER_SCALE_PCT == 80
+        #define RENDER_SCALE 0.80
+        #define TAA_PHASES 13
+        #define RS_WG_HALF 0.41
+        #define RS_WG_THIRD 0.277
+        #define RS_WG_QUARTER 0.21
+    #elif RENDER_SCALE_PCT == 85
+        #define RENDER_SCALE 0.85
+        #define TAA_PHASES 12
+        #define RS_WG_HALF 0.435
+        #define RS_WG_THIRD 0.294
+        #define RS_WG_QUARTER 0.223
+    #elif RENDER_SCALE_PCT == 90
+        #define RENDER_SCALE 0.90
+        #define TAA_PHASES 10
+        #define RS_WG_HALF 0.46
+        #define RS_WG_THIRD 0.31
+        #define RS_WG_QUARTER 0.235
+    #else // 70
+        #define RENDER_SCALE 0.70
+        #define TAA_PHASES 17
+        #define RS_WG_HALF 0.36
+        #define RS_WG_THIRD 0.244
+        #define RS_WG_QUARTER 0.185
+    #endif
+    #ifdef fogLowRes
+        #define RS_WG_FOG RS_WG_THIRD
+    #else
+        #define RS_WG_FOG RS_WG_HALF
+    #endif
+
+    // need viewWidth and viewHeight declared where they're used
+    #define rsView vec2(viewWidth, viewHeight)
+    // rendered pixels, always even so no 2x2 quad sits on the edge, +0.5371 so it never rounds on a .5
+    #define rsSize (floor(rsView * (0.5 * RENDER_SCALE) + 0.5371) * 2.0)
+    #define rsScale (rsSize / rsView)
+    #define rsToScreen(uv) ((uv) / rsScale)
+    #define rsToBuffer(uv) ((uv) * rsScale)
+    // keeps bilinear taps inside the rendered region, same as clamp to edge at full res
+    #define rsClampBuf(uv) clamp((uv), 0.5 / rsView, (rsSize - 0.5) / rsView)
+    #define rsScreenTap(uv) rsClampBuf(rsToBuffer(uv))
+    // for mip reads, stays far enough in that no mip texel touches the unrendered part
+    #define rsLodTap(uv, lod) clamp(rsToBuffer(uv), 0.5 / rsView, (rsSize - 1.5 * exp2(ceil(lod))) / rsView)
+    // clip space remap into the rendered region
+    #define rsScaleClip(xy, w) ((xy) * rsScale + (rsScale - 1.0) * (w))
+    // geometry past the right and top edge isn't clipped by the remap anymore, skip shading it
+    #define RS_FRAG_CULL if (any(greaterThanEqual(gl_FragCoord.xy, rsSize))) discard;
+    // screen uv of the current fragment in a geometry pass
+    #define rsFragScreenUV (gl_FragCoord.xy / rsSize)
+#else
+    #define rsToScreen(uv) (uv)
+    #define rsToBuffer(uv) (uv)
+    #define rsClampBuf(uv) (uv)
+    #define rsScreenTap(uv) (uv)
+    #define rsLodTap(uv, lod) (uv)
+    #define RS_FRAG_CULL
+    #define rsFragScreenUV (gl_FragCoord.xy / vec2(viewWidth, viewHeight))
 #endif

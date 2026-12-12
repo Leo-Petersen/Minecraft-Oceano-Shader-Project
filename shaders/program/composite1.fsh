@@ -19,6 +19,7 @@ uniform sampler2D colortex2;
 uniform sampler2D colortex9;
 uniform sampler2D colortex13;   // .a = rain coverage
 uniform sampler2D colortex10;
+uniform sampler2D colortex12;   // last frame's low res clouds + reflection dome
 uniform sampler2D colortex15;  // sky-view LUT
 uniform sampler2D depthtex0;
 uniform sampler2D noisetex;
@@ -121,16 +122,21 @@ void main(){
 	#ifdef VolumetricClouds
 	{
 		const int area = cloudUpscale * cloudUpscale;
+		#ifdef RENDER_SCALED
+		vec2 cornerSize = floor(rsSize / float(cloudUpscale));   // low res clouds of the rendered region
+		#else
 		vec2 cornerSize = floor(vec2(viewWidth, viewHeight) / float(cloudUpscale));
+		#endif
 		if (gl_FragCoord.x < cornerSize.x && gl_FragCoord.y < cornerSize.y) {
 			ivec2 texel = ivec2(gl_FragCoord.xy);
 			ivec2 checkerPos = cloudUpscale * texel + vcCheckerOffset(frameCounter % area);
-			vec2  fullUV = (vec2(checkerPos) + 0.5) / vec2(viewWidth, viewHeight);
+			vec2  fullUV = (vec2(checkerPos) + 0.5) / vec2(viewWidth, viewHeight);   // buffer uv
+			vec2  fullScreenUV = rsToScreen(fullUV);
 
 			#if defined NETHER || defined END
 			{
 				float sampleDepth = texture2D(depthtex0, fullUV).r;
-				vec4 dClip = vec4(fullUV, 1.0, 1.0) * 2.0 - 1.0;
+				vec4 dClip = vec4(fullScreenUV, 1.0, 1.0) * 2.0 - 1.0;
 				vec4 dView = gbufferProjectionInverse * dClip; dView /= dView.w;
 				vec3 worldDir = normalize(mat3(gbufferModelViewInverse) * dView.xyz);
 
@@ -150,7 +156,7 @@ void main(){
 			#else
 			// only march samples that will actually be composited!! DH terrain counts too
 			if (isSky(fullUV, texture2D(depthtex0, fullUV).r)) {
-				vec4 dClip = vec4(fullUV, 1.0, 1.0) * 2.0 - 1.0;
+				vec4 dClip = vec4(fullScreenUV, 1.0, 1.0) * 2.0 - 1.0;
 				vec4 dView = gbufferProjectionInverse * dClip; dView /= dView.w;
 				vec3 worldDir = normalize(mat3(gbufferModelViewInverse) * dView.xyz);
 
@@ -166,17 +172,24 @@ void main(){
 	#endif
 
 	// Cloud Reflection Dome //
-	// one ray per texel, the dither differs between neighbours so the bilinear read averages them
+	// one ray per texel, the dither moves every frame and it's averaged over ~10 frames
+	// a fixed dither with 2 steps made the reflected clouds spotty and flicker, texels are fixed sky directions so no reprojection
 	#if defined VolumetricClouds && defined cloudReflections && !defined NETHER && !defined END && cloudUpscale > 1
 	{
 		ivec2 dp = ivec2(gl_FragCoord.xy) - vcDomeOrigin();
 		if (all(greaterThanEqual(dp, ivec2(0))) && all(lessThan(dp, ivec2(vcDomeRes)))) {
 			vec3  dir = vcDomeDir(dp);
-			float dth = vcBayer8(vec2(dp));
+			float dth = fract(vcBayer8(vec2(dp)) + float(frameCounter & 1023) * 0.61803399);
 			float ignoredDist;
 			vcCheapLight = true;
-			cloudLowRes = computeVolumetricClouds(dir, cloudReflDist, dth, cloudReflSteps, atmSunTrue.y, ignoredDist);
+			vec4 domeNow = computeVolumetricClouds(dir, cloudReflDist, dth, cloudReflSteps, atmSunTrue.y, ignoredDist);
 			vcCheapLight = false;
+
+			// ~10 frames of history, a bad or never written texel just takes this frame
+			vec4 domePrev = texelFetch(colortex12, ivec2(gl_FragCoord.xy), 0);
+			bool prevOk = all(lessThan(abs(domePrev), vec4(1e20))) && min(domePrev.r, min(domePrev.g, domePrev.b)) >= 0.0
+			           && domePrev.a >= 0.0 && domePrev.a <= 1.0;
+			cloudLowRes = prevOk ? mix(domePrev, domeNow, 0.1) : domeNow;
 		}
 	}
 	#endif

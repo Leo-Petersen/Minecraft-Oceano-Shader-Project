@@ -21,13 +21,14 @@ uniform vec3 moonPosition;
 #include "/lib/wxSky.glsl"
 
 vec3 getSkyDir() {
-    vec2 ndc = gl_FragCoord.xy / vec2(viewWidth, viewHeight) * 2.0 - 1.0;
+    vec2 ndc = rsFragScreenUV * 2.0 - 1.0;
     vec4 viewPos = gbufferProjectionInverse * vec4(ndc, 1.0, 1.0);
     viewPos /= viewPos.w;
     return normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
 }
 
 void main() {
+    RS_FRAG_CULL
     vec3 rd  = getSkyDir();
     vec2 res = vec2(viewWidth, viewHeight);
 

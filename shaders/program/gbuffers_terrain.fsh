@@ -101,6 +101,7 @@ float Bayer4(vec2 a)  { return Bayer2(0.5 * a) * 0.25 + Bayer2(a); }
 float Bayer8(vec2 a)  { return Bayer4(0.5 * a) * 0.25 + Bayer2(a); }
 
 void main() {
+    RS_FRAG_CULL
     #if defined DISTANT_HORIZONS && !defined NETHER
     float dither = Bayer8(gl_FragCoord.xy);
     float minDist = (dither - 0.75) * 16.0 + far;
@@ -117,7 +118,7 @@ void main() {
         if (parallaxWallDir.x != 0.0) { nbTile.x = parallaxWallDir.x > 0.0 ? wd : 1.0 - wd; nbMid = pomNbMidX; }
         else                          { nbTile.y = parallaxWallDir.y > 0.0 ? wd : 1.0 - wd; }
         parallaxedUV = nbMid - vtexcoordam.pq * 0.5 + nbTile * vtexcoordam.pq;
-        if (textureGrad(texture, parallaxedUV, dFdxy[0], dFdxy[1]).a < 0.1)
+        if (textureGrad(texture, parallaxedUV, dFdxyTex[0], dFdxyTex[1]).a < 0.1)
             parallaxedUV = vtexcoordam.st + nbTile * vtexcoordam.pq;
     }
     #endif
@@ -125,13 +126,13 @@ void main() {
     vec2 parallaxedUV = texcoord;
     #endif
 
-    vec3 fragpos = toNDC(vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z));
+    vec3 fragpos = toNDC(vec3(rsFragScreenUV, gl_FragCoord.z));
 
-    vec4 albedoSample = textureGrad(texture, parallaxedUV, dFdxy[0], dFdxy[1]);
+    vec4 albedoSample = textureGrad(texture, parallaxedUV, dFdxyTex[0], dFdxyTex[1]);
     if (albedoSample.a < 0.1) discard;
     vec4 terrainColor = albedoSample * glcolor;
-    vec4 specularData = textureGrad(specular, parallaxedUV, dFdxy[0], dFdxy[1]);
-    vec4 normalRaw = textureGrad(normals, parallaxedUV, dFdxy[0], dFdxy[1]);
+    vec4 specularData = textureGrad(specular, parallaxedUV, dFdxyTex[0], dFdxyTex[1]);
+    vec4 normalRaw = textureGrad(normals, parallaxedUV, dFdxyTex[0], dFdxyTex[1]);
     
     vec2 specularMap = specularData.rg;
     float emission = specularData.a < 1.0 ? clamp(specularData.a * 1.004 - 0.004, 0.0, 1.0) : 0.0;
@@ -182,7 +183,7 @@ void main() {
     #ifdef Parallax
     textureAO *= parallaxAO();
     #endif
-    float surfaceHeight = textureGrad(normals, parallaxedUV, dFdxy[0], dFdxy[1]).a;
+    float surfaceHeight = textureGrad(normals, parallaxedUV, dFdxyTex[0], dFdxyTex[1]).a;
     #ifdef Parallax
     // exact traced height
     if (parallaxActive) surfaceHeight = parallaxHeight;

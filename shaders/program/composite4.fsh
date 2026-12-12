@@ -17,6 +17,11 @@ uniform mat4 gbufferModelViewInverse;
 uniform vec3 sunPosition;
 uniform float rainStrength;
 
+#include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 #include "/lib/sunShafts.glsl"
 
 float ticks = worldTime;
@@ -42,8 +47,16 @@ void main() {
             vec2 sunScreen = sunShaftScreen(gate);
 
             if (gate > 0.001) {
-                vec3 shaft = textureLod(shaftSampler, texcoord, 0.0).rgb;
-                float radial = 1.0 - smoothstep(0.0, 1.1, length(texcoord - sunScreen));
+                #ifdef RENDER_SCALED
+                // same buffer uv, kept inside the part composite4.csh wrote
+                vec2  shSize = vec2(textureSize(shaftSampler, 0));
+                vec2  shUsed = min(ceil(shSize * rsScale), shSize);
+                vec2  shUV   = clamp(texcoord, 0.5 / shSize, (shUsed - 0.5) / shSize);
+                #else
+                vec2  shUV   = texcoord;
+                #endif
+                vec3 shaft = textureLod(shaftSampler, shUV, 0.0).rgb;
+                float radial = 1.0 - smoothstep(0.0, 1.1, length(rsToScreen(texcoord) - sunScreen));
 
                 color += shaft * (sunShaftStrength * transitionFade * gate * radial);
             }

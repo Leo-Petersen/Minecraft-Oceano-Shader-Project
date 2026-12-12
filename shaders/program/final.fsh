@@ -30,9 +30,26 @@ uniform sampler2D amSampler;   // am_img, texel 24 = exposure
 #endif
 uniform sampler2D depthtex0;
 
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#ifdef DOF
+// Iris' centerDepthSmooth reads the middle of the depth buffer, that's not the middle of the screen anymore
+// so composite6_i.csh keeps a smoothed centre depth in am_img texel 25
+#ifndef AM_SAMPLER_DECLARED
+#define AM_SAMPLER_DECLARED
+uniform sampler2D amSampler;
+#endif
+#define dofFocusDepth texelFetch(amSampler, ivec2(25, 0), 0).r
+#endif
+#else
+#define dofFocusDepth centerDepthSmooth
+#endif
+
 varying vec2 texcoord;
 
-float Depth = texture2D(depthtex0, texcoord).r;
+// depth is still at render res here, colortex0 is full res
+float Depth = texture2D(depthtex0, rsScreenTap(texcoord)).r;
 
 #ifdef tonemapSaturation
 vec3 luminance(vec3 color, float str) {
@@ -64,7 +81,7 @@ vec3 applyToneMap(vec3 color) {
 
 	#elif ToneMap == 2 || ToneMap == 1 //ACES & ACES Chroma-Preserving//
 		// Exposure adjustment (the way lighting is done leaves the scene overexposed, adjusting this looks better than adjusting the lighting itself)
-		vec3 acesIn = color * 0.85 * exposure;
+		vec3 acesIn = color * exposure;
 		#if ToneMap == 1
 			color = ACESChroma(acesIn, acesChromaStrength);
 		#else

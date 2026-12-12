@@ -63,8 +63,8 @@
         const float focal = Focal;
 
                     //Calculate pixel Circle of Confusion that will be used for bokeh depth of field
-                    float z = texture2D(depthtex2, texcoord.st).x;
-                    float focus = centerDepthSmooth;
+                    float z = texture2D(depthtex2, rsScreenTap(texcoord.st)).x;   // render res depth
+                    float focus = dofFocusDepth;
                     float pcoc = (z-focus)/15 * focal * 10;
                     vec4 sample = vec4(0.0);
                     vec3 bcolor = vec3(0.0);

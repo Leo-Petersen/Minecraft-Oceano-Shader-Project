@@ -36,14 +36,21 @@ float Depth1 = texture2D(depthtex1, texcoord).r;
 #define waterBlurTaps 10
 #define underwaterBlurTaps 16
 
+// NaN fails every comparison, so this is false for NaN and inf
+#define blurFinite(v) all(lessThan(abs(v), vec4(1e20)))
+
 vec4 spiralBlur(vec4 center, vec2 radius, int taps, float rotation) {
-	vec4 sum = center;
+	// a broken tap is skipped, otherwise one bad pixel turns the whole disc around it black
+	bool  centerOk = blurFinite(center);
+	vec4  sum = centerOk ? center : vec4(0.0);
+	float n   = centerOk ? 1.0 : 0.0;
 	for (int k = 0; k < taps; k++) {
 		float r = sqrt((float(k) + 0.5) / float(taps));
 		float a = float(k) * 2.39996323 + rotation;
-		sum += texture2D(colortex0, texcoord + vec2(cos(a), sin(a)) * radius * r);
+		vec4  t = texture2D(colortex0, rsClampBuf(texcoord + vec2(cos(a), sin(a)) * radius * r));
+		if (blurFinite(t)) { sum += t; n += 1.0; }
 	}
-	return sum / float(taps + 1);
+	return n > 0.0 ? sum / n : vec4(0.0);
 }
 
 void main() {
@@ -62,7 +69,7 @@ void main() {
     float Quality = 2.0;
     float Size = 10.0;
    
-    vec2 Radius = Size/vec2(viewWidth, viewHeight);
+    vec2 Radius = rsToBuffer(Size/vec2(viewWidth, viewHeight));   // same screen size blur at any render scale
 
 	float blurRot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
 	#ifdef TAA
@@ -91,7 +98,7 @@ void main() {
 				{
 					for(float i=1.0/Quality; i<=1.0; i+=1.0/Quality)
 					{
-						color += texture2D(colortex0, texcoord+vec2(cos(d),sin(d))*Radius*i*fogDepth*1.5*rainStrength*undergroundFix);		
+						color += texture2D(colortex0, rsClampBuf(texcoord+vec2(cos(d),sin(d))*Radius*i*fogDepth*1.5*rainStrength*undergroundFix));		
 					}
 				}
 			// Output to screen

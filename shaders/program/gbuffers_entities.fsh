@@ -1,5 +1,9 @@
 
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 
 uniform sampler2D texture;
 uniform sampler2D normals;
@@ -17,6 +21,7 @@ varying mat3 tbnMatrix;
 #include "/lib/encode.glsl"
 
 void main() {
+	RS_FRAG_CULL
 	vec4 color = texture2D(texture, texcoord) * glcolor;
 
 	// Entity damage/flash color

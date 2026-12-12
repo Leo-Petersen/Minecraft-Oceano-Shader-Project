@@ -23,7 +23,7 @@ float shadowStep(sampler2DShadow shadow, vec3 sPos) {
 }
 
 vec4 ShadowSpace(float depth0) {
-    vec3 ClipSpace = vec3(texcoord, depth0) * 2.0 - 1.0;
+    vec3 ClipSpace = vec3(rsToScreen(texcoord), depth0) * 2.0 - 1.0;   // texcoord is buffer uv
     vec4 ViewW = gbufferProjectionInverse * vec4(ClipSpace, 1.0);
     vec3 View = ViewW.xyz / ViewW.w;
     vec4 World = gbufferModelViewInverse * vec4(View, 1.0);

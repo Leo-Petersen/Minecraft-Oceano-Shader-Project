@@ -682,7 +682,12 @@ vec3 vcReprojectCloudAt(vec3 worldDir, float apparentDist, float dt,
 // the water reads this instead of marching per pixel, filled in composite1 next to the low res clouds
 // stereographic, the middle is straight up and the edge of the circle is the horizon
 #define vcDomeRes 128
+// right of the low res cloud corner, inside the rendered region
+#ifdef RENDER_SCALED
+ivec2 vcDomeOrigin() { return ivec2(int(rsSize.x) / cloudUpscale + 4, 0); }
+#else
 ivec2 vcDomeOrigin() { return ivec2(int(viewWidth) / cloudUpscale + 4, 0); }
+#endif
 vec3 vcDomeDir(ivec2 p) {
     vec2 d = (vec2(p) + 0.5) / float(vcDomeRes) * 2.0 - 1.0;
     float r2 = dot(d, d);

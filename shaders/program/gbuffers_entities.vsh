@@ -9,7 +9,7 @@ varying mat3 tbnMatrix;
 
 attribute vec4 at_tangent;
 
-#ifdef TAA
+#if defined TAA || defined RENDER_SCALED
 #include "/lib/jitter.glsl"
 #endif
 
@@ -18,6 +18,9 @@ void main() {
 	gl_Position = ftransform();
 	#ifdef TAA
 	gl_Position.xy = taaJitter(gl_Position.xy, gl_Position.w);
+	#endif
+	#ifdef RENDER_SCALED
+	gl_Position.xy = rsScaleClip(gl_Position.xy, gl_Position.w);
 	#endif
 
 	// TBN matrix for normal mapping

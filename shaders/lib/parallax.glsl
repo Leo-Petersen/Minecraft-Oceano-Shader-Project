@@ -31,6 +31,13 @@ mat2 dFdxy = mat2(
     dFdx(vtexcoord.xy * vtexcoordam.pq),
     dFdy(vtexcoord.xy * vtexcoordam.pq)
 );
+// texture reads get a log2(scale) mip bias so they keep full res detail after the upsample
+// POM LOD keeps the real footprint so it doesn't get more expensive
+#ifdef RENDER_SCALED
+mat2 dFdxyTex = dFdxy * RENDER_SCALE;
+#else
+#define dFdxyTex dFdxy
+#endif
 
 vec2  parallaxTileCoord = vtexcoord.xy;
 float parallaxHeight    = 1.0;

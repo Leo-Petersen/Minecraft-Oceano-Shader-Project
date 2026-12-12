@@ -54,12 +54,13 @@ vec3 toNDC(vec3 pos){
 }
 
 void main() {
+	RS_FRAG_CULL
 	float iswater = float(material > 0.08 && material < 0.10);
     float isglass = float(material > 0.10 && material < 0.12);
 	float ishoney = float(material > 0.12 && material < 0.14);
 	float isice = float(material > 0.14 && material < 0.16);
 	
-	vec3 fragpos = toNDC(vec3(gl_FragCoord.xy / vec2(viewWidth, viewHeight), gl_FragCoord.z));
+	vec3 fragpos = toNDC(vec3(rsFragScreenUV, gl_FragCoord.z));
 	
 	float rawSkyLight = lmcoord.t;
 	float rawTorchLight = lmcoord.s;

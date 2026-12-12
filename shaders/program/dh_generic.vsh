@@ -8,7 +8,7 @@ varying vec3  viewNormal;
 varying vec3  worldpos;
 varying vec4  glcolor;
 
-#ifdef TAA
+#if defined TAA || defined RENDER_SCALED
 #include "/lib/jitter.glsl"
 #endif
 
@@ -20,6 +20,9 @@ void main() {
 
     #ifdef TAA
     gl_Position.xy = taaJitter(gl_Position.xy, gl_Position.w);
+    #endif
+    #ifdef RENDER_SCALED
+    gl_Position.xy = rsScaleClip(gl_Position.xy, gl_Position.w);
     #endif
 
     viewNormal = normalize(gl_NormalMatrix * gl_Normal);

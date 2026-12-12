@@ -4,19 +4,22 @@
 #ifndef GTAO_INCLUDED
 #define GTAO_INCLUDED
 
+// uv is buffer uv, reads clamp to the rendered region (clamp to edge), positions use the screen uv
 vec3 gtaoViewPos(vec2 uv) {
-    float z = texture2D(depthtex1, uv).r;
+    vec2  tuv = rsClampBuf(uv);
+    vec2  suv = rsToScreen(uv);
+    float z = texture2D(depthtex1, tuv).r;
     #ifdef DISTANT_HORIZONS
     if (z >= 1.0) {
-        float dz = texture2D(dhDepthTex1, uv).r;
+        float dz = texture2D(dhDepthTex1, tuv).r;
         if (dz < 1.0) {
-            vec4 vp = dhProjectionInverse * (vec4(uv, dz, 1.0) * 2.0 - 1.0);
+            vec4 vp = dhProjectionInverse * (vec4(suv, dz, 1.0) * 2.0 - 1.0);
             return vp.xyz / vp.w;
         }
         return vec3(0.0, 0.0, -1e6);
     }
     #endif
-    vec4 vp = gbufferProjectionInverse * (vec4(uv, z, 1.0) * 2.0 - 1.0);
+    vec4 vp = gbufferProjectionInverse * (vec4(suv, z, 1.0) * 2.0 - 1.0);
     return vp.xyz / vp.w;
 }
 
@@ -78,8 +81,14 @@ float gtao(vec2 uv, vec3 P, vec3 N, bool dh) {
     // world radius, grows with distance
     float R = max(0.6 * aoRadius, dist * 0.012);
     if (dh) R = max(R, 4.0);
-    float pxPerUnit = gbufferProjection[1][1] * 0.5 * viewHeight / dist;
-    float radiusPx  = min(R * pxPerUnit, 0.15 * viewHeight);
+    // in rendered pixels, the step offsets below are rendered pixels too
+    #ifdef RENDER_SCALED
+    float renderHeight = rsSize.y;
+    #else
+    float renderHeight = viewHeight;
+    #endif
+    float pxPerUnit = gbufferProjection[1][1] * 0.5 * renderHeight / dist;
+    float radiusPx  = min(R * pxPerUnit, 0.15 * renderHeight);
     if (radiusPx < 1.5) return 1.0;
 
     // slice noise, fixed on DH terrain with two crossed slices

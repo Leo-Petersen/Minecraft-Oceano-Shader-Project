@@ -1,5 +1,9 @@
 
 #include "/lib/settings.glsl"
+#ifdef RENDER_SCALED
+uniform float viewWidth;
+uniform float viewHeight;
+#endif
 
 
 uniform sampler2D lightmap;
@@ -88,6 +92,7 @@ vec3 endPortalStars(vec2 uv, float depth, float t) {
 }
 
 void main() {
+	RS_FRAG_CULL
 	//float material = texture2D(colortex2, texcoord).p;
 	#ifdef Parallax
     vec2 parallaxedUV = calcParallax();
@@ -95,10 +100,10 @@ void main() {
 	vec2 parallaxedUV = texcoord;
 	#endif
 
-	vec4 color = textureGrad(texture, parallaxedUV, dFdxy[0], dFdxy[1]) * glcolor;
+	vec4 color = textureGrad(texture, parallaxedUV, dFdxyTex[0], dFdxyTex[1]) * glcolor;
 
-	vec2 specularMap = textureGrad(specular, parallaxedUV, dFdxy[0], dFdxy[1]).rg;
-	vec3 normalData = textureGrad(normals, parallaxedUV, dFdxy[0], dFdxy[1]).rgb*2.0-1.0;
+	vec2 specularMap = textureGrad(specular, parallaxedUV, dFdxyTex[0], dFdxyTex[1]).rg;
+	vec3 normalData = textureGrad(normals, parallaxedUV, dFdxyTex[0], dFdxyTex[1]).rgb*2.0-1.0;
 	     normalData.z = sqrt(max(1.0-dot(normalData.xy, normalData.xy), 0.0));
 	#ifdef Parallax
 		 normalData = parallaxNormal(normalData);
