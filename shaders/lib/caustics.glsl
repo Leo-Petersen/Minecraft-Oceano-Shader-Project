@@ -1,10 +1,7 @@
-// Raw caustic pattern from the wave normals
+// Raw caustic pattern from the wave curvature, flat water gives the flat value
 float waterCausticPattern(vec3 worldpos) {
 	vec3 pos = worldpos + cameraPosition;
-	float caustics = dot(getWaveHeight(pos.xz - pos.y, 1.0, 0.0, 0.0).xyz * 2.0 - 1.0, vec3(1.0));
-			caustics = caustics * 0.1 + 0.9;
-			caustics = clamp(caustics, 0.0, 1.0);
-	return pow(caustics, 8.0) * 14.0;
+	return 2.3488 * mix(1.0, waveCausticIntensity(pos.xz), 0.35);
 }
 
 // Pattern value for flat water: normal (0,0,1) gives 0.8^8 * 14 = 2.3488
@@ -12,7 +9,10 @@ const float waterCausticFlatValue = 2.3488;
 
 // Caustic intensity used by the light shafts
 vec3 waterCaustics(vec3 worldpos, float shadowVisibility){
-	float caustics = waterCausticPattern(worldpos);
+	vec3 pos = worldpos + cameraPosition;
+	float caustics = dot(waveCausticNormal(pos.xz - pos.y) * 2.0 - 1.0, vec3(1.0));
+	      caustics = clamp(caustics * 0.1 + 0.9, 0.0, 1.0);
+	      caustics = pow(caustics, 8.0) * 14.0;
 			caustics = mix(1.0, caustics, shadowVisibility);
 			caustics = (caustics * 0.5) + 0.5;
 
@@ -29,6 +29,8 @@ vec3 waterCausticsLight(vec3 worldpos, float shadowVisibility){
 }
 
 
+// needs ShadowSpace(), distort() and shadowcolor1, define WATER_REFLECTED_CAUSTICS before including
+#ifdef WATER_REFLECTED_CAUSTICS
 vec3 reflectedWaterCaustics(
         vec3 worldPos, vec3 worldNormal, vec3 sunDirWorld,
         float skyLight, float iswater,
@@ -113,10 +115,8 @@ vec3 reflectedWaterCaustics(
 
     // Sample the wave caustic pattern at W
     vec3 wpos = W + cameraPosition;
-    float caust = dot(getWaveHeight(wpos.xz, 1.0, 0.0, 0.0).xyz * 2.0 - 1.0, vec3(1.0));
-    caust = caust * 0.1 + 0.9;
-    caust = clamp(caust, 0.0, 1.0);
-    caust = pow(caust, 8.0) * 14.0;
+    // goes through pow 5 below, so only a small variation
+    float caust = 2.3488 * clamp(mix(1.0, waveCausticIntensity(wpos.xz), 0.35), 0.85, 1.2);
 
     // Falloff with height above water
     float distToWater = length(W - worldPos);
@@ -128,3 +128,4 @@ vec3 reflectedWaterCaustics(
 
     return tint * intensity;
 }
+#endif

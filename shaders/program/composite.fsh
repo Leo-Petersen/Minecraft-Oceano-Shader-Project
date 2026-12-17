@@ -117,7 +117,7 @@ void main() {
 	if (iswater == 1.0 || isglass == 1.0 || isslime == 1.0){
 		  ShadowVisibility = shadowSample(worldPos).r * transitionFade;
 		#ifdef realCloudShadows
-		  // clouds shade the sun glint
+		  // clouds shade the sun reflection
 		  ShadowVisibility *= vcCloudShadow(worldPos + cameraPosition, normalize(mat3(gbufferModelViewInverse) * shadowLightPosition), 2);
 		#endif
 	}
@@ -163,21 +163,28 @@ void main() {
 		float NdotH = max(dot(waterNormal, halfVec), 0.0);
 		
 		float sparkle = pow(NdotH, mix(256.0, 1024.0, moonOnWater)) * mix(3.0, 12.0, moonOnWater);
+		if (iswater > 0.5) {
+			// Same energy as the pow 256 lobe, a smaller sun is just brighter.
+			// The wave detail lost to distance widens it into a glitter path
+			float aRef    = mix(float(waterSunWidth), min(float(waterSunWidth), 0.044), moonOnWater);
+			float aEnergy = mix(0.088, 0.044, moonOnWater);
+			waveViewDist = length(viewPos.xyz);
+			float a2   = aRef * aRef + min(waveLostSlopeVar(), 0.2);
+			float d    = NdotH * NdotH * (a2 - 1.0) + 1.0;
+			// GGX has a long faint tail, looking down at the water that tail turned the sun into a big
+			// blotchy blob. Beckmann drops off fast so looking down uses that, looking across keeps
+			// GGX since the tail is what stretches the sun into a path at sunset
+			float c2     = max(NdotH * NdotH, 1e-4);
+			float lobeG  = (a2 * a2) / max(d * d, 1e-8);
+			float lobeB  = exp(-(1.0 - c2) / (c2 * a2)) / (c2 * c2);
+			vec3  upV    = vec3(gbufferModelViewInverse[0].y, gbufferModelViewInverse[1].y, gbufferModelViewInverse[2].y);
+			float lookDown = smoothstep(0.2, 0.5, dot(viewDir, upV));   // 0 looking across, 1 looking down
+			sparkle    = mix(3.0, 12.0, moonOnWater) * (aEnergy * aEnergy / a2) * mix(lobeG, lobeB, lookDown);
+		}
 		//sparkle *= lightMap.t; // Covered by water shadow, not needed
 		sparkle *= (1.0 - wxRain) * 1.5 * transitionFade * ShadowVisibility;   // Reduce in rain
 		vec3 reflectSun = sunCol * sparkle;
 
-		float packedWaveLight = texture2D(colortex3, texcoord).a;
-		float waterSSS = max(0.0, (0.5 - packedWaveLight) * 2.0);
-		float frontGlow = max(0.0, (packedWaveLight - 0.5) * 2.0);
-
-		// Apply shadows
-		waterSSS *= ShadowVisibility;
-		frontGlow *= ShadowVisibility;
-
-		// Repack
-		float repackedWaveLight = 0.5 + (frontGlow * 0.5) - (waterSSS * 0.5);
-		repackedWaveLight = clamp(repackedWaveLight, 0.0, 1.0);
 
 	float sunStr = sunStrength;
 	if (ToneMap == 0) {
@@ -289,5 +296,5 @@ void main() {
 	gl_FragData[0] = vec4(color); //colortex0
 	gl_FragData[1] = vec4(reflectSun, 0.0); //colortex6
 	gl_FragData[2] = vec4(skyBoxCol, 1.0); //colortex9
-	gl_FragData[3] = vec4(vec3(0.0), repackedWaveLight);
+	gl_FragData[3] = vec4(ShadowVisibility, 0.0, 0.0, 0.0);   // r = sun visibility on water, for composite3
 }

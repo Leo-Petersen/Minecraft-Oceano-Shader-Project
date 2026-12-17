@@ -73,7 +73,7 @@ float volFogDistort(vec2 pos) {
 
 float volFogCaustic(vec3 worldPos) {
     vec3 pos = worldPos + cameraPosition;
-    float c = dot(getWaveHeight(pos.xz - pos.y, 1.0, 0.0, 0.0).xyz * 2.0 - 1.0, vec3(1.0));
+    float c = dot(waveCausticNormal(pos.xz - pos.y) * 2.0 - 1.0, vec3(1.0));
     c = clamp(c * 0.1 + 0.9, 0.0, 1.0);
     c = pow(c, 8.0) * 14.0;
     return c * 0.5 + 0.5;

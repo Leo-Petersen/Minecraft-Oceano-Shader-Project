@@ -5,6 +5,7 @@ uniform sampler2D colortex2;
 uniform sampler2D depthtex1;
 uniform sampler2D noisetex;
 
+uniform mat4 gbufferModelView;
 uniform mat4 gbufferModelViewInverse;
 
 uniform float viewWidth, viewHeight, far, frameTimeCounter, rainStrength, nightVision, darknessLightFactor;
@@ -59,13 +60,16 @@ void main() {
         color.rgb *= transparencyFactor;
     }
 
-    vec3 bump = getWaveHeight((wpos.xz - wpos.y), 1.0, 0, dist);
-    const float bumpmult = 0.5 * (WaterDepth + 0.5);
-    bump = bump * vec3(bumpmult, bumpmult, bumpmult) + vec3(0.0, 0.0, 1.0 - bumpmult);
-    bump = normalize(clamp(bump, vec3(-1.0), vec3(1.0)));
-    vec4 normalTangentSpace = vec4(normalize(bump * tbnMatrix) * 0.5 + 0.5, 1.0);
+    // same waves as gbuffers_water, always the bilinear ones this far out
+    waveViewDist = dist;
+    vec4  surf = waveSurfaceBilinear(wpos.xz);
+    vec3  faceWorldN = mat3(gbufferModelViewInverse) * viewNormal;
+    vec3  waveN = waveNormalFromSlope(surf.xy);
+    if (faceWorldN.y < 0.0) waveN = -waveN;
+    vec3  waterViewN = abs(faceWorldN.y) > 0.5 ? normalize(mat3(gbufferModelView) * waveN) : viewNormal;
 
-    float packedWaveLight = 0.5;
+    float waveHeight01 = faceWorldN.y > 0.5 ? clamp(surf.z / (8.0 * waveSigma) + 0.5, 0.0, 1.0) : 0.5;
+    vec4 normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, waveHeight01);
 
     float dither  = Bayer8(gl_FragCoord.xy);
     float minDist = (dither - 0.75) * 16.0 + far;
@@ -76,5 +80,5 @@ void main() {
     gl_FragData[1] = vec4(encodeNormal(viewNormal), 0.0, 1.0);
     gl_FragData[2] = vec4(lmcoord, material, 1.0);
     gl_FragData[3] = normalTangentSpace;
-    gl_FragData[4] = vec4(vec3(0.0), packedWaveLight);
+    gl_FragData[4] = vec4(vec3(0.0), 0.5);
 }

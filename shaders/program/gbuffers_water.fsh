@@ -16,6 +16,7 @@ uniform float darknessLightFactor;
 uniform float far;
 
 uniform int isEyeInWater;
+uniform int frameCounter;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
 
@@ -24,6 +25,7 @@ uniform ivec2 atlasSize;
 uniform vec3 shadowLightPosition;
 uniform vec3 sunPosition;
 
+uniform mat4 gbufferModelView;
 uniform mat4 gbufferModelViewInverse;
 uniform mat4 gbufferProjectionInverse;
 
@@ -223,7 +225,7 @@ void main() {
 		color.a = 0.9;
 	}
 
-	// Reflections and normal map for water and glass //
+	// Normal map for glass //
 	vec3 glassNormal = viewNormal;
 	if (isglass > 0.5 || isice > 0.5 || ishoney > 0.5) {
 		vec4 normalRaw = textureGrad(normals, surfUV, dFdxyTex[0], dFdxyTex[1]);
@@ -238,59 +240,91 @@ void main() {
 		#endif
 	}
 
-	#ifdef Reflections
-	#ifdef ParallaxWater
-		vec3 posxz = wpos.xyz;
-		posxz = getParallaxDisplacement(posxz, iswater, dist);
-		vec3 bump = getWaveHeight(posxz.xz - posxz.y, iswater, 0, dist);
-		const float bumpmult = 0.5;
-	#else
-		vec3 bump = getWaveHeight((wpos.xz - wpos.y), iswater, 0, dist);
-		const float bumpmult = 0.5 * (WaterDepth + 0.5);
-	#endif
+	// Water Surface //
+	vec3  waterViewN = viewNormal;
+	float waveHeight01 = 0.5;   // 0 trough, 0.5 calm, 1 crest
 
-	bump = bump * vec3(bumpmult, bumpmult, bumpmult) + vec3(0.0, 0.0, 1.0 - bumpmult);
-	bump = normalize(clamp(bump, vec3(-1.0), vec3(1.0)));
+	if (iswater > 0.5) {
+		waveViewDist = dist;
+		vec3 faceWorldN = mat3(gbufferModelViewInverse) * viewNormal;
+		vec3 worldDir   = normalize(mat3(gbufferModelViewInverse) * fragpos);
+
+		if (abs(faceWorldN.y) > 0.5) {
+			// top, or seen from below
+			vec2 sampleXZ = wpos.xz;
+
+			#ifdef ParallaxWater
+			// Parallax occlusion, the water quad is the top of the waves and the ray is marched down
+			// until it goes under the surface, so near crests hide the troughs behind them
+			float pomFade = 1.0 - smoothstep(64.0, 112.0, dist);
+			if (faceWorldN.y > 0.0 && worldDir.y < -0.001 && pomFade > 0.001) {
+				float k     = float(WaterDepth) * pomFade;
+				float hMax  = 2.5 * wavePomSigma * k;
+				float range = 2.0 * hMax;
+				float dy    = min(worldDir.y, -0.12);             // limits travel at grazing angles
+				vec2  dirH  = worldDir.xz / -dy;                  // sideways travel per block of depth
+				// about one step per 30 cm travelled, coarser steps skip crests
+				float travel = range * length(dirH);
+				int   steps = int(clamp(travel / 0.3, 6.0, float(WaterPoints)));
+				// start offset changes every pixel and frame, TAA blends the stepping away
+				float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameCounter % 64), vec2(0.06711056, 0.00583715))));
+
+				float prevRay  = 0.0;
+				float prevSurf = clamp(wavePomHeight(wpos.xz) * k, -hMax, hMax) - hMax;
+				vec2  prevXZ   = wpos.xz;
+				vec2  hitXZ    = wpos.xz + dirH * range;
+				for (int i = 1; i <= 64; i++) {
+					if (i > steps) break;
+					float fr   = (float(i) - 1.0 + jitter) / float(steps);
+					float rayY = -range * fr;
+					vec2  cXZ  = wpos.xz + dirH * (range * fr);
+					float surfY = clamp(wavePomHeight(cXZ) * k, -hMax, hMax) - hMax;
+					if (rayY <= surfY) {
+						// secant between the last two samples
+						float a = prevRay - prevSurf;
+						float b = rayY - surfY;
+						hitXZ = mix(prevXZ, cXZ, clamp(a / max(a - b, 1e-6), 0.0, 1.0));
+						break;
+					}
+					prevRay = rayY; prevSurf = surfY; prevXZ = cXZ;
+				}
+				sampleXZ = hitXZ;
+			}
+			#endif
+
+			vec4 surf  = waveSurface(sampleXZ);
+			vec2 slope = surf.xy;
+
+			#ifdef RainRipples
+			if (rainStrength > 0.01 && dist < 70.0) {
+				float ripFade = 1.0 - smoothstep(24.0, 70.0, dist);
+				slope += rainRippleSlope(sampleXZ, frameTimeCounter, rainStrength * ripFade);
+			}
+			#endif
+
+			vec3 waveN = waveNormalFromSlope(slope);
+			if (faceWorldN.y < 0.0) waveN = -waveN;
+			waterViewN = normalize(mat3(gbufferModelView) * waveN);
+
+			// for the depth shading and crest glow in composite3
+			if (faceWorldN.y > 0.0) waveHeight01 = clamp(surf.z / (8.0 * waveSigma) + 0.5, 0.0, 1.0);
+		} else {
+			// sides of falling and flowing water
+			vec2 slope = waveSurface(wpos.xz - wpos.y).xy;
+			vec3 bump  = normalize(vec3(slope * 0.6, 1.0));
+			waterViewN = normalize(bump * tbnMatrix);
+		}
+	}
 
 	vec4 normalTangentSpace;
 	if (isglass > 0.5 || isice > 0.5 || ishoney > 0.5) {
 		normalTangentSpace = vec4(glassNormal * 0.5 + 0.5, 1.0);
+	} else if (iswater > 0.5) {
+		normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, waveHeight01);
 	} else {
-		normalTangentSpace = vec4(normalize(bump * tbnMatrix) * 0.5 + 0.5, 1.0);
+		normalTangentSpace = vec4(viewNormal * 0.5 + 0.5, 1.0);
 	}
-	#endif
 
-	// Water SSS //
-	vec3 sunDir = normalize(shadowLightPosition);
-	vec2 sunDirHoriz = normalize(sunDir.xz);
-	vec2 waveTilt = bump.xy;
-	
-	float tiltTowardSun = dot(waveTilt, sunDirHoriz);
-	float sssMask = smoothstep(0.05, -0.15, tiltTowardSun);
-	
-	float tiltMagnitude = length(waveTilt);
-	sssMask *= smoothstep(0.0, 0.07, tiltMagnitude);
-	
-	vec3 viewDir = normalize(viewVector);
-	float viewFactor = pow(max(dot(viewDir, sunDir), 0.0), 1.5) * 0.5 + 0.5;
-	
-	float transparencyFactorTime = getTransparencyFactor();
-	float sssTime = 0.6 * time[0] + 1.0 * time[1] + 1.0 * time[2] + 
-                   1.0 * time[3] + 0.6 * time[4] + 0.5 * time[5];
-
-	float sssIntensity = sssMask * viewFactor * 0.7 * transparencyFactorTime * sssTime;
-	sssIntensity *= processedSkyLight;
-	sssIntensity *= (1.0 - wxRain);
-
-	float frontGlowMask = smoothstep(-0.05, 0.2, tiltTowardSun);
-	frontGlowMask *= smoothstep(0.0, 0.1, tiltMagnitude);
-
-	float frontGlow = frontGlowMask * viewFactor * 0.7 * transparencyFactorTime;
-	frontGlow *= processedSkyLight;
-	frontGlow *= (1.0 - wxRain);
-
-	float packedWaveLight = 0.5 + (frontGlow * 0.5) - (sssIntensity * 0.5);
-	packedWaveLight = clamp(packedWaveLight, 0.0, 1.0);
 
 	if (isice > 0.5) {
 		color.a = 0.96; // temp fix to stop ice looking weird
@@ -311,5 +345,5 @@ void main() {
 	gl_FragData[1] = vec4(encodeNormal((isglass > 0.5 || isice > 0.5 || ishoney > 0.5) ? glassNormal : viewNormal), pbrSmoothness, 1);
 	gl_FragData[2] = vec4(lmcoord, material, 1.0f);
 	gl_FragData[3] = normalTangentSpace;
-	gl_FragData[4] = vec4(labSSS, 0.0, 0.0, packedWaveLight);
+	gl_FragData[4] = vec4(labSSS, 0.0, 0.0, 0.5);   // alpha is labSSS's blend weight
 }

@@ -101,6 +101,7 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/brdf.glsl"
 #include "/lib/vx/blocklightColor.glsl"
 #include "/lib/waterBump.glsl"
+#define WATER_REFLECTED_CAUSTICS
 #include "/lib/caustics.glsl"
 #include "/lib/dh.glsl"
 #include "/lib/lightningFlash.glsl"

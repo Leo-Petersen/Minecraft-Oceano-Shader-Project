@@ -151,7 +151,6 @@ void main() {
 	#ifdef Reflections
 	#ifdef ParallaxWater
 		vec3 posxz = wpos.xyz;
-		posxz = getParallaxDisplacement(posxz, iswater, dist);
 		vec3 bump = getWaveHeight(posxz.xz - posxz.y, iswater, RandomAngle, dist);
 		const float bumpmult = 0.5;
 	#else

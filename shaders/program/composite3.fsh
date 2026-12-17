@@ -262,9 +262,8 @@ void main() {
 	vec3 reflectedSun = texture2D(colortex6, texcoord).rgb;
 
 	vec3 color = textureLod(colortex0, texcoord, 0.0).rgb;
-	float packedWaveLight = texture2D(colortex3, texcoord).a;
-	float waterSSS = max(0.0, (0.5 - packedWaveLight) * 2.0);   
-	float frontGlow = max(0.0, (packedWaveLight - 0.5) * 2.0);  
+	float waterHeight01 = texture2D(colortex5, texcoord).a;   // 0 trough, 0.5 calm, 1 crest
+	float waterSunVis   = texture2D(colortex3, texcoord).r;   // sun visibility on the water, from composite
 	// This is subpixel wave slope variance, it translates to reflection roughness,
 	// i'm not going to calculate actual reflection roughness, this works
 	float waveSlopeVar = length(fwidth(waterNormal));
@@ -276,6 +275,16 @@ void main() {
 	if (iswater > 0.5) {
 		reflRough = clamp(waveSlopeVar * waveReflFilter, 0.0, 1.0);
 		reflNormalSurf = normalize(mix(viewNormal, waterNormal, 1.0 - reflRough));
+		// at grazing angles a wave can reflect the ray down into the water, the SSR then hits the
+		// water itself (dark dotted rows), so flatten the normal until it points up a bit
+		{
+			vec3 vDir = normalize(viewPos.xyz);
+			vec3 upV  = vec3(gbufferModelViewInverse[0].y, gbufferModelViewInverse[1].y, gbufferModelViewInverse[2].y);   // world up in view space
+			for (int k = 0; k < 3; k++) {
+				if (dot(reflect(vDir, reflNormalSurf), upV) > 0.03) break;
+				reflNormalSurf = normalize(mix(reflNormalSurf, viewNormal, 0.5));
+			}
+		}
 	}
 	vec3 reflViewDir  = reflect(normalize(viewPos.xyz), reflNormalSurf);
 	vec3 reflWorldDir = normalize(mat3(gbufferModelViewInverse) * reflViewDir);
@@ -368,6 +377,9 @@ void main() {
 		float aspectRatio = viewWidth / viewHeight;
 		float fovScale    = gbufferProjection[1][1] / 1.37;
 		vec2  distort     = (waterNormal.xy - viewNormal.xy);
+		// less bend through thin water, the shore barely distorts
+		float refrThick   = length(reconstructViewPosOpaque(texcoord, Depth1) - viewPos.xyz);
+		distort *= clamp(refrThick * 0.4, 0.15, 1.0);
 		distort *= vec2(1.0 / aspectRatio, 1.0) * fovScale / max(length(viewPos.xyz), 8.0);
 		distort  = rsToBuffer(distort);   // screen uv offset to buffer uv
 
@@ -386,6 +398,12 @@ void main() {
 		vec3 refractedColor;
 		{
 			refractedColor = textureLod(colortex0, refractCoord, 0.0).rgb;
+			// Depth shading, darker troughs and lighter crests
+			if (isEyeInWater < 0.5) {
+				float hn = waterHeight01 * 2.0 - 1.0;   // -1 trough, 1 crest
+				// / 0.829 so the calm level keeps its colour
+				refractedColor *= mix(1.0, (0.62 + 0.38 * clamp(hn * 1.6 + 0.55, 0.0, 1.0)) / 0.829, float(waveDepthShading));
+			}
 		}
 
 		float fresnel = pow(1.0 - normalDotEye, 5.0);
@@ -459,22 +477,31 @@ void main() {
 		if (isEyeInWater < 0.5){
 			color.rgb = mix(refractedColor, reflectionCol, fresnel);
 			color.rgb += reflectedSun * vcReflectTrans * reflSkyAccess;
-			color.rgb += (vec3(shallowwaterR, shallowwaterG, shallowwaterB)/255) * waterSSS * 0.6; 
-			color.rgb += (vec3(deepwaterR, deepwaterG, deepwaterB)/255) * frontGlow * 0.4;           
+			// direct sun as the terrain gets it
+			vec3 waterDirectSun = sunlightCol * lightStr * 11.0 * lightSwapFade * lowSunDirect * max(0.14, rainDirect)
+			                    * waterSunVis * reflSkyAccess;
 
-			vec3  wN        = normalize(mat3(gbufferModelViewInverse) * waterNormal);
-			vec2  faceTilt  = wN.xz;
-			vec2  sunHoriz  = normalize(atmSunDir.xz + 1e-5);
-			float towardSun = dot(faceTilt, sunHoriz);	// positive is a sun facing face, negative away
-			// strength of the shading effect
-			// only with the sun out
-			float waveShadeStrength = 0.8 * (1.0 - wxRain);
-			color.rgb *= clamp(1.0 + towardSun * waveShadeStrength, 0.65, 1.5);
+			// Crest Glow //
+			// sunlight through the thin tops of the waves, on faces turned toward the camera,
+			// strongest looking toward a low sun
+			{
+				float hn     = waterHeight01 * 2.0 - 1.0;
+				float crest  = smoothstep(-0.6, 0.5, hn);   // soft, these waves rarely peak high
+				vec3  wNs    = normalize(mat3(gbufferModelViewInverse) * waterNormal);
+				vec3  vDirW  = normalize(worldPos);
+				float toward = clamp(dot(vDirW, atmSunDir), 0.0, 1.0);
+				toward = toward * toward * toward;
+				vec2  dirH   = vDirW.xz / max(length(vDirW.xz), 1e-4);
+				float facing = smoothstep(0.005, 0.04, dot(wNs.xz / max(wNs.y, 0.2), -dirH));   // tilted toward the camera
+				float lowSun = 1.0 - 0.6 * clamp(atmSunDir.y, 0.0, 1.0);
+				// capped looking into the sun, any more and every wave turns into a teal blob at sunrise
+				float sssAmt = crest * facing * (0.04 + 0.10 * toward * lowSun);
+				vec3  transmitCol = vec3(crestGlowR, crestGlowG, crestGlowB) / 255.0;
+				color.rgb += transmitCol * waterDirectSun * sssAmt * (0.25 * float(waterSSSStrength)) * (1.0 - fresnel);
+			}
 		} else {
 			color.rgb = refractedColor;
 
-			color.rgb += (vec3(shallowwaterR, shallowwaterG, shallowwaterB)/255) * waterSSS * 0.25 * fogDepth2;
-			color.rgb += (vec3(deepwaterR, deepwaterG, deepwaterB)/255)  * frontGlow * 0.20 * fogDepth2;
 		}
 	}
 
