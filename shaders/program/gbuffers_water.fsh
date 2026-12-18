@@ -243,6 +243,7 @@ void main() {
 	// Water Surface //
 	vec3  waterViewN = viewNormal;
 	float waveHeight01 = 0.5;   // 0 trough, 0.5 calm, 1 crest
+	float waveGlow     = 0.5;   // crest glow facing for composite3, 0.5 = flat
 
 	if (iswater > 0.5) {
 		waveViewDist = dist;
@@ -269,8 +270,9 @@ void main() {
 				// start offset changes every pixel and frame, TAA blends the stepping away
 				float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameCounter % 64), vec2(0.06711056, 0.00583715))));
 
+				float pomMedFade = waveFades(waveViewDist).y;
 				float prevRay  = 0.0;
-				float prevSurf = clamp(wavePomHeight(wpos.xz) * k, -hMax, hMax) - hMax;
+				float prevSurf = clamp(wavePomHeight(wpos.xz, pomMedFade) * k, -hMax, hMax) - hMax;
 				vec2  prevXZ   = wpos.xz;
 				vec2  hitXZ    = wpos.xz + dirH * range;
 				for (int i = 1; i <= 64; i++) {
@@ -278,7 +280,7 @@ void main() {
 					float fr   = (float(i) - 1.0 + jitter) / float(steps);
 					float rayY = -range * fr;
 					vec2  cXZ  = wpos.xz + dirH * (range * fr);
-					float surfY = clamp(wavePomHeight(cXZ) * k, -hMax, hMax) - hMax;
+					float surfY = clamp(wavePomHeight(cXZ, pomMedFade) * k, -hMax, hMax) - hMax;
 					if (rayY <= surfY) {
 						// secant between the last two samples
 						float a = prevRay - prevSurf;
@@ -302,12 +304,20 @@ void main() {
 			}
 			#endif
 
-			vec3 waveN = waveNormalFromSlope(slope);
+			vec3 waveN = waveNormalFromSlope(slope * waveSteepAt(dist));
 			if (faceWorldN.y < 0.0) waveN = -waveN;
 			waterViewN = normalize(mat3(gbufferModelView) * waveN);
 
 			// for the depth shading and crest glow in composite3
-			if (faceWorldN.y > 0.0) waveHeight01 = clamp(surf.z / (8.0 * waveSigma) + 0.5, 0.0, 1.0);
+			if (faceWorldN.y > 0.0) {
+				waveHeight01 = clamp(surf.z / (8.0 * waveSigma) + 0.5, 0.0, 1.0);
+				// crest glow facing, same spot as the normal so it follows the parallax
+				#ifdef waveSmoothing
+				waveGlow = waveGlowLean(surf, worldDir);
+				#else
+				waveGlow = waveGlowLeanCheap(sampleXZ, worldDir);
+				#endif
+			}
 		} else {
 			// sides of falling and flowing water
 			vec2 slope = waveSurface(wpos.xz - wpos.y).xy;
@@ -320,7 +330,7 @@ void main() {
 	if (isglass > 0.5 || isice > 0.5 || ishoney > 0.5) {
 		normalTangentSpace = vec4(glassNormal * 0.5 + 0.5, 1.0);
 	} else if (iswater > 0.5) {
-		normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, waveHeight01);
+		normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, wavePackHeightGlow(waveHeight01, waveGlow));
 	} else {
 		normalTangentSpace = vec4(viewNormal * 0.5 + 0.5, 1.0);
 	}

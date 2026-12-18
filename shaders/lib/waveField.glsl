@@ -22,11 +22,11 @@ const float waveSigmaPom         = 0.00958;   // medium waves only
 #ifdef waveSmoothing
 const float waveSigma              = 0.01161;
 const float waveMediumSlopeVarBase = 0.000464;
-const float waveRippleSlopeVar     = 0.000098;
+const float waveRippleSlopeVar     = 0.000098 * (1.0 + 0.35 * float(rippleSharpness)) * float(rippleStrength) * float(rippleStrength);
 #else
 const float waveSigma              = 0.00969;
 const float waveMediumSlopeVarBase = 0.000596;
-const float waveRippleSlopeVar     = 0.000102;
+const float waveRippleSlopeVar     = 0.000102 * (1.0 + 0.35 * float(rippleSharpness)) * float(rippleStrength) * float(rippleStrength);
 #endif
 
 // Wave Stretch //
@@ -60,6 +60,24 @@ vec3 waveMorphDir(float a, float b) {
 
 vec3  waveM1, waveM2, waveM3;
 float waveMorphAt = -1.0e9;
+// ripple channel mixes and fade weights, only change with time so they're cached with the morph
+vec3 waveRipA1, waveRipA2, waveRipB1, waveRipB2;
+vec2 waveRipWA, waveRipWB;
+
+// Evolving Ripples //
+// both patterns come from one read, the three channels are separate noise so two channel mixes at
+// right angles are two separate patterns
+void waveRipSlices(float rate, float phase0, vec3 m, out vec3 m1, out vec3 m2, out vec2 w) {
+    float ph = frameTimeCounter * rate + phase0;
+    float i = floor(ph), f = ph - i;
+    w  = vec2(cos(f * 1.5707963), sin(f * 1.5707963));
+    vec3 b = normalize(cross(m, abs(m.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 c = cross(m, b);
+    float k = mod(i, 3.0);
+    m1 = k < 0.5 ? m : (k < 1.5 ? b : c);
+    m2 = k < 0.5 ? b : (k < 1.5 ? c : m);
+}
+
 // only changes with time, so once per pixel instead of every sample
 void waveMorphUpdate() {
     float tm = frameTimeCounter;
@@ -68,15 +86,57 @@ void waveMorphUpdate() {
     waveM1 = waveMorphDir(tm * 0.25,       tm * 0.17);
     waveM2 = waveMorphDir(tm * 0.21 + 1.7, tm * 0.13 + 0.6);
     waveM3 = waveMorphDir(tm * 0.31 + 3.1, tm * 0.19 + 2.2);
+    waveRipSlices(0.6,  0.0, waveM3,     waveRipA1, waveRipA2, waveRipWA);
+    waveRipSlices(0.75, 0.5, waveM3.zxy, waveRipB1, waveRipB2, waveRipWB);
 }
 
 float waveNoise(vec2 uv, vec3 m) {
     return 0.5 + dot(texture2D(noisetex, uv).rgb - 0.5, m);
 }
 
+// Ripples //
+vec2 waveRipUV(vec2 posxz, float angle, vec2 freq, float speed, vec2 offset) {
+    vec2 d = vec2(cos(angle), sin(angle));
+    float along  = dot(posxz, d) - speed * frameTimeCounter;   // speed in blocks per second
+    float across = dot(posxz, vec2(-d.y, d.x));
+    return vec2(along * freq.x, across * freq.y) + offset;
+}
+vec2 waveRipUVA(vec2 posxz) {
+    return waveRipUV(posxz, 1.19, vec2(0.0026, 0.0012), 0.8, vec2(0.0));
+}
+vec2 waveRipUVB(vec2 posxz) {
+    return waveRipUV(posxz, 1.75, vec2(0.0022, 0.0010), 0.6, vec2(0.37, 0.61));
+}
+
+// one read per layer, the two mixes and weights come from waveMorphUpdate
+float waveRipLayer(vec2 uv, vec3 m1, vec3 m2, vec2 w) {
+    vec3 n = texture2D(noisetex, uv).rgb - 0.5;
+    return 0.5 + dot(n, m1) * w.x + dot(n, m2) * w.y;
+}
+
+// a bit stronger on the medium crests and calmer in the troughs
+float waveRipAmp(float hN) {
+    return mix(0.7, 1.3, smoothstep(-1.8, 1.8, hN));
+}
+// 0.7071 keeps the contrast of a single layer
+float waveRipCombine(float a, float b) {
+    return (0.5 + ((a - 0.5) + (b - 0.5)) * 0.7071) * 0.3;
+}
+
+// Wave Direction //
+const float waveDirC = cos(radians(float(waveDirection)));
+const float waveDirS = sin(radians(float(waveDirection)));
+vec2 waveRotIn(vec2 p) {
+    return vec2(waveDirC * p.x + waveDirS * p.y, -waveDirS * p.x + waveDirC * p.y);
+}
+vec2 waveRotOut(vec2 g) {
+    return vec2(waveDirC * g.x - waveDirS * g.y, waveDirS * g.x + waveDirC * g.y);
+}
+
 // The three wave layers, x = large, y = medium, z = ripples
 // mode 0 is the medium waves only, for the parallax and caustics
 vec3 waveLayers(vec2 posxz, int mode) {
+    posxz = waveRotIn(posxz);
     waveMorphUpdate();
     float time = frameTimeCounter * 0.5;
     float tm = frameTimeCounter;
@@ -103,8 +163,13 @@ vec3 waveLayers(vec2 posxz, int mode) {
                      + (pow(crestIn, waveCrestExp) * 1.2);
 
     // Ripples
-    vec2 rippleCoord = posxz * 0.002 + vec2(time * 0.004, time * 0.002);
-    float ripples = mode == 0 ? waveRippleMean : waveNoise(rippleCoord, waveM3) * 0.3;
+    float ripples = waveRippleMean;
+    if (mode != 0) {
+        float ripAmp = waveRipAmp((mediumWave * 0.5 - waveMediumMean) * waveScale / waveSigma) * float(rippleStrength);
+        float r = waveRipCombine(waveRipLayer(waveRipUVA(posxz), waveRipA1, waveRipA2, waveRipWA),
+                                 waveRipLayer(waveRipUVB(posxz), waveRipB1, waveRipB2, waveRipWB));
+        ripples = waveRippleMean + (r - waveRippleMean) * ripAmp;
+    }
 
     return vec3(largeWave, mediumWave * 0.5, ripples);
 }
@@ -120,7 +185,6 @@ vec4 waveSurfaceBilinear(vec2 xz) {
     return vec4((h0 - hx) * 4.0, (h0 - hz) * 4.0, height, 0.0);
 }
 
-#ifdef waveSmoothing
 // Smooth Waves //
 // cubic B-spline filtered noise from 4 bilinear reads, bilinear leaves creases along the noise texels
 vec3 waveNoiseSmooth(vec2 uv) {
@@ -144,6 +208,11 @@ vec3 waveNoiseSmooth(vec2 uv) {
 
 float waveNoiseSmoothed(vec2 uv, vec3 m) {
     return 0.5 + dot(waveNoiseSmooth(uv) - 0.5, m) * waveSmoothGain;
+}
+
+float waveRipLayerSmooth(vec2 uv, vec3 m1, vec3 m2, vec2 w) {
+    vec3 n = waveNoiseSmooth(uv) - 0.5;
+    return 0.5 + (dot(n, m1) * w.x + dot(n, m2) * w.y) * waveSmoothGain;
 }
 
 // Same with the gradient. The derivative weights pair up the same way (GPU Gems 2, ch 20),
@@ -183,9 +252,9 @@ void waveNoiseSmoothGrad(vec2 uv, bool needValue, out vec3 v, out vec3 dpx, out 
 }
 
 // Smooth water surface with exact slopes, each medium layer is read once instead of three times
-vec4 waveSurfaceSmooth(vec2 xz) {
+// large + medium waves, smooth, with exact slopes
+void waveMediumSmooth(vec2 xz, out vec2 gLarge, out vec2 gMed, out float medHalf) {
     waveMorphUpdate();
-    vec3  fades = waveFades(waveViewDist);
     float time  = frameTimeCounter * 0.5;
     float tm    = frameTimeCounter;
     const float res = float(noiseTextureResolution);
@@ -193,7 +262,7 @@ vec4 waveSurfaceSmooth(vec2 xz) {
     // Large rolling waves
     float la = xz.x * 0.006 + time * 0.4;
     float lb = xz.y * 0.0045 + time * 0.3;
-    vec2 gLarge = 0.5 * vec2(0.006 * cos(la) * cos(lb), -0.0045 * sin(la) * sin(lb));
+    gLarge = 0.5 * vec2(0.006 * cos(la) * cos(lb), -0.0045 * sin(la) * sin(lb));
 
     // stretch and bend, with their derivatives
     float sx = waveStretchScale();
@@ -227,22 +296,35 @@ vec4 waveSurfaceSmooth(vec2 xz) {
     float soft = 0.5 * (cx + cr);
     float crestPow = pow(soft, waveCrestExp);
     float dCrest = 1.2 * waveCrestExp * crestPow / soft * 0.5 * (1.0 + cx / cr) * 6.5;
-    float medHalf = 0.5 * ((1.0 - n1 * 3.5) + crestPow * 1.2);
+    medHalf = 0.5 * ((1.0 - n1 * 3.5) + crestPow * 1.2);
     vec2  dMs  = 0.5 * (-3.5 * dn1 + dCrest * dn2);
-    vec2  gMed = vec2(dMs.x * sx + dMs.y * bx, dMs.y * (1.0 + bz));
+    gMed = vec2(dMs.x * sx + dMs.y * bx, dMs.y * (1.0 + bz));
+}
 
-    // Ripples, a quarter block difference softens them, the exact slope looks too crisp here
-    vec2 uv3 = xz * 0.002 + vec2(time * 0.004, time * 0.002);
-    float r0 = waveNoiseSmoothed(uv3, waveM3) * 0.3;
-    float rx = waveNoiseSmoothed(uv3 - vec2(0.25 * 0.002, 0.0), waveM3) * 0.3;
-    float rz = waveNoiseSmoothed(uv3 - vec2(0.0, 0.25 * 0.002), waveM3) * 0.3;
-    vec2 gRip = vec2(r0 - rx, r0 - rz) * 4.0;
+vec4 waveSurfaceSmooth(vec2 xzWorld) {
+    vec2 xz = waveRotIn(xzWorld);
+    vec3  fades = waveFades(waveViewDist);
+    vec2 gLarge, gMed; float medHalf;
+    waveMediumSmooth(xz, gLarge, gMed, medHalf);
+
+    // Ripples, they ride on the medium waves: a bit stronger toward the crests
+    float ripAmp = waveRipAmp((medHalf - waveMediumMeanSmooth) * waveScale / waveSigma) * float(rippleStrength);
+    vec2  xzRip  = xz - gMed * 0.2;
+    // slope is a difference over ripStep, a quarter block (Ripple Sharpness 0) softens them, a small step
+    // keeps them crisp
+    float ripStep = mix(0.25, 0.03, float(rippleSharpness));
+    float r0 = waveRipCombine(waveRipLayerSmooth(waveRipUVA(xzRip), waveRipA1, waveRipA2, waveRipWA),
+                              waveRipLayerSmooth(waveRipUVB(xzRip), waveRipB1, waveRipB2, waveRipWB));
+    float rx = waveRipCombine(waveRipLayerSmooth(waveRipUVA(xzRip - vec2(ripStep, 0.0)), waveRipA1, waveRipA2, waveRipWA),
+                              waveRipLayerSmooth(waveRipUVB(xzRip - vec2(ripStep, 0.0)), waveRipB1, waveRipB2, waveRipWB));
+    float rz = waveRipCombine(waveRipLayerSmooth(waveRipUVA(xzRip - vec2(0.0, ripStep)), waveRipA1, waveRipA2, waveRipWA),
+                              waveRipLayerSmooth(waveRipUVB(xzRip - vec2(0.0, ripStep)), waveRipB1, waveRipB2, waveRipWB));
+    vec2 gRip = vec2(r0 - rx, r0 - rz) / ripStep * ripAmp;
 
     vec2 slope = (gLarge * fades.x + gMed * fades.y + gRip * fades.z) * waveScale;
-    float height = ((medHalf - waveMediumMeanSmooth) * fades.y + (r0 - waveRippleMean) * fades.z) * waveScale;
-    return vec4(slope, height, 0.0);
+    float height = ((medHalf - waveMediumMeanSmooth) * fades.y + (r0 - waveRippleMean) * ripAmp * fades.z) * waveScale;
+    return vec4(waveRotOut(slope), height, 0.0);   // slope back to world directions
 }
-#endif
 
 vec4 waveSurface(vec2 xz) {
     #ifdef waveSmoothing
@@ -252,10 +334,63 @@ vec4 waveSurface(vec2 xz) {
     #endif
 }
 
+// Crest Glow //
+// large + medium waves, smooth, height only, for the crest glow with Wave Smoothing off
+float waveMediumHeightSmooth(vec2 xz, vec3 fades) {
+    waveMorphUpdate();
+    float time = frameTimeCounter * 0.5;
+    float tm   = frameTimeCounter;
+    float largeWave = sin(xz.x * 0.006 + time * 0.4) * cos(xz.y * 0.0045 + time * 0.3) * 0.5;
+    vec2 movement = vec2(0.0, time * 0.0001 * 5.0) * 2.0 * 697.0;
+    vec2 shaped = waveShape(xz, tm);
+    float n1 = waveNoiseSmoothed((shaped * 0.25 * waveRot1 * vec2(0.8, 1.0) - movement) * 0.002, waveM1);
+    float n2 = waveNoiseSmoothed((shaped * 0.25 * waveRot2 * vec2(1.0, 1.2) + movement * 0.9) * 0.003, waveM2);
+    float crestIn = n2 * 6.5;
+    crestIn = 0.5 * (crestIn + sqrt(crestIn * crestIn + 0.1225));
+    float medHalf = 0.5 * ((1.0 - n1 * 3.5) + pow(crestIn, waveCrestExp) * 1.2);
+    return largeWave * fades.x + medHalf * fades.y;
+}
+// the glow only needs the slope along the view direction, so 2 samples instead of a full slope
+float waveGlowLeanCheap(vec2 xzWorld, vec3 worldDir) {
+    vec3 fades = waveFades(waveViewDist);
+    vec2 dirH  = worldDir.xz / max(length(worldDir.xz), 1e-4);
+    const float e = 0.05;
+    float hF = waveMediumHeightSmooth(waveRotIn(xzWorld + dirH * e), fades);
+    float hB = waveMediumHeightSmooth(waveRotIn(xzWorld - dirH * e), fades);
+    float lean = (hF - hB) / (2.0 * e) * waveScale * inversesqrt(0.000464 + 0.000098);
+    return clamp(lean / 8.0 + 0.5, 0.0, 1.0);
+}
+
+// how far the surface leans toward the camera, from the smooth slope. The bilinear normal jumps at every
+// noise texel and gave the glow hard edges. In standard deviations, -4..4 packed into 0..1
+float waveGlowLean(vec4 smoothSurf, vec3 worldDir) {
+    vec2 dirH = worldDir.xz / max(length(worldDir.xz), 1e-4);
+    float lean = dot(smoothSurf.xy, dirH) * inversesqrt(0.000464 + 0.000098);
+    return clamp(lean / 8.0 + 0.5, 0.0, 1.0);
+}
+
+// wave height and glow mask share colortex5.a, 8 bits each (RGBA16)
+float wavePackHeightGlow(float h, float g) {
+    return (floor(clamp(h, 0.0, 1.0) * 255.0 + 0.5) * 256.0 + floor(clamp(g, 0.0, 1.0) * 255.0 + 0.5)) / 65535.0;
+}
+vec2 waveUnpackHeightGlow(float a) {
+    float v  = floor(a * 65535.0 + 0.5);
+    float hi = floor(v / 256.0);
+    return vec2(hi, v - hi * 256.0) / 255.0;
+}
+
 // slope variance the distance fades took out, the sun reflection widens by it
 float waveLostSlopeVar() {
     vec3 fades = waveFades(waveViewDist);
     return waveMediumSlopeVar * (1.0 - fades.y * fades.y) + waveRippleSlopeVar * (1.0 - fades.z * fades.z);
+}
+
+// Wave Steepness //
+// full steepness up close, back to 1 between 24 and 96 blocks. Far away a few wave faces share a pixel,
+// a steep normal made the reflection jump around every frame and TAA smeared it into blur
+float waveSteepAt(float dist) {
+    float s = float(waveNormalStrength);
+    return mix(s, min(s, 1.0), smoothstep(24.0, 96.0, dist));
 }
 
 // world normal from slopes, y up
@@ -264,8 +399,9 @@ vec3 waveNormalFromSlope(vec2 slope) {
 }
 
 // Parallax Occlusion //
-float wavePomHeight(vec2 xz) {
-    return (waveLayers(xz, 0).y - waveMediumMean) * waveFades(waveViewDist).y * waveScale * wavePomScale;
+// medium fade passed in so the parallax loop works it out once
+float wavePomHeight(vec2 xz, float fadeMed) {
+    return (waveLayers(xz, 0).y - waveMediumMean) * fadeMed * waveScale * wavePomScale;
 }
 const float wavePomSigma = waveSigmaPom * wavePomScale;
 

@@ -11,6 +11,7 @@ uniform mat4 gbufferModelViewInverse;
 uniform float viewWidth, viewHeight, far, frameTimeCounter, rainStrength, nightVision, darknessLightFactor;
 uniform int isEyeInWater;
 uniform vec3 sunPosition;
+uniform vec3 cameraPosition;
 
 varying float material;
 varying float dist;
@@ -64,12 +65,13 @@ void main() {
     waveViewDist = dist;
     vec4  surf = waveSurfaceBilinear(wpos.xz);
     vec3  faceWorldN = mat3(gbufferModelViewInverse) * viewNormal;
-    vec3  waveN = waveNormalFromSlope(surf.xy);
+    vec3  waveN = waveNormalFromSlope(surf.xy * waveSteepAt(dist));
     if (faceWorldN.y < 0.0) waveN = -waveN;
     vec3  waterViewN = abs(faceWorldN.y) > 0.5 ? normalize(mat3(gbufferModelView) * waveN) : viewNormal;
 
     float waveHeight01 = faceWorldN.y > 0.5 ? clamp(surf.z / (8.0 * waveSigma) + 0.5, 0.0, 1.0) : 0.5;
-    vec4 normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, waveHeight01);
+    float waveGlow = faceWorldN.y > 0.5 ? waveGlowLean(surf, wpos - cameraPosition) : 0.5;
+    vec4 normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, wavePackHeightGlow(waveHeight01, waveGlow));
 
     float dither  = Bayer8(gl_FragCoord.xy);
     float minDist = (dither - 0.75) * 16.0 + far;

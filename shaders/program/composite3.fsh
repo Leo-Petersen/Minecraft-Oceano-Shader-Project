@@ -262,7 +262,9 @@ void main() {
 	vec3 reflectedSun = texture2D(colortex6, texcoord).rgb;
 
 	vec3 color = textureLod(colortex0, texcoord, 0.0).rgb;
-	float waterHeight01 = texture2D(colortex5, texcoord).a;   // 0 trough, 0.5 calm, 1 crest
+	vec2  waterHG       = waveUnpackHeightGlow(texture2D(colortex5, texcoord).a);
+	float waterHeight01 = waterHG.x;   // 0 trough, 0.5 calm, 1 crest
+	float waterGlowFacing = waterHG.y;   // how much the wave faces the camera, for the crest glow
 	float waterSunVis   = texture2D(colortex3, texcoord).r;   // sun visibility on the water, from composite
 	// This is subpixel wave slope variance, it translates to reflection roughness,
 	// i'm not going to calculate actual reflection roughness, this works
@@ -376,7 +378,8 @@ void main() {
 		// Distortion vector
 		float aspectRatio = viewWidth / viewHeight;
 		float fovScale    = gbufferProjection[1][1] / 1.37;
-		vec2  distort     = (waterNormal.xy - viewNormal.xy);
+		// was flipped previosuly, fixed
+		vec2  distort     = (viewNormal.xy - waterNormal.xy);
 		// less bend through thin water, the shore barely distorts
 		float refrThick   = length(reconstructViewPosOpaque(texcoord, Depth1) - viewPos.xyz);
 		distort *= clamp(refrThick * 0.4, 0.15, 1.0);
@@ -429,7 +432,10 @@ void main() {
 		float reflHitDepth = -1.0;
 		vec3 reflHitViewPos = vec3(0.0);
 
-        if (fresnel > 0.05) {
+        // goes by the flat fresnel, the steep waves made it flicker on and off pixel by pixel up close
+        // which costs as much as tracing all of them. Faces that reflect a lot still get traced
+        float flatFresnel = mix(0.02, 1.0, pow(1.0 - clamp(dot(viewNormal, -normalize(viewPos.xyz)), 0.0, 1.0), 5.0));
+        if (flatFresnel > 0.05 || fresnel > 0.2) {
             waterreflection = raytrace(reflSky, viewPos.xyz, reflNormalSurf, 6, reflHitUV, reflHitDepth, reflHitViewPos);
         } else {
             waterreflection = vec4(reflSky, 0.0);
@@ -482,22 +488,48 @@ void main() {
 			                    * waterSunVis * reflSkyAccess;
 
 			// Crest Glow //
-			// sunlight through the thin tops of the waves, on faces turned toward the camera,
-			// strongest looking toward a low sun
+			// sunlight through the upper part of the waves, on the faces turned toward the camera. The water
+			// in between stays clear
 			{
-				float hn     = waterHeight01 * 2.0 - 1.0;
-				float crest  = smoothstep(-0.6, 0.5, hn);   // soft, these waves rarely peak high
-				vec3  wNs    = normalize(mat3(gbufferModelViewInverse) * waterNormal);
 				vec3  vDirW  = normalize(worldPos);
-				float toward = clamp(dot(vDirW, atmSunDir), 0.0, 1.0);
-				toward = toward * toward * toward;
 				vec2  dirH   = vDirW.xz / max(length(vDirW.xz), 1e-4);
-				float facing = smoothstep(0.005, 0.04, dot(wNs.xz / max(wNs.y, 0.2), -dirH));   // tilted toward the camera
+				float VoL    = dot(vDirW, atmSunDir);
+				// tight forward lobe, looking toward the sun through the waves
+				float fwd    = pow(clamp(VoL, 0.0, 1.0), 4.0);
+				// wide lobe, mostly gone with the sun behind you
+				float wideL  = 0.5 + 0.5 * VoL;
+				float wide   = 0.15 + 0.85 * wideL * wideL;
 				float lowSun = 1.0 - 0.6 * clamp(atmSunDir.y, 0.0, 1.0);
-				// capped looking into the sun, any more and every wave turns into a teal blob at sunrise
-				float sssAmt = crest * facing * (0.04 + 0.10 * toward * lowSun);
+				float NoVf   = clamp(-vDirW.y, 0.0, 1.0);
+				// from low down you look through more of the crest
+				float graze  = 0.35 + 0.65 * (1.0 - NoVf * NoVf);
+				// facing the camera, in standard deviations from the smooth slope gbuffers_water writes. Wide ramp
+				// so it fades in over the face instead of switching on
+				float lean    = (waterGlowFacing - 0.5) * 8.0;
+				float lowEdge = mix(0.0, -2.0, float(crestGlowCoverage));
+				float lit     = smoothstep(lowEdge, lowEdge + 4.0, lean) * graze;
+				// upper part of the wave only, facing alone lit faces right down into the troughs.
+				// Same rendered height as the depth shading, 0..1 holds -4..4 standard deviations
+				float hN      = (waterHeight01 * 2.0 - 1.0) * 4.0;
+				float hLow    = mix(1.0, -1.0, float(crestGlowHeight));
+				lit *= smoothstep(hLow, hLow + 1.2, hN);
+				// the light needs some water to scatter in. Saturates within a block, a slower falloff
+				// showed every step of the blocky floor
+				float body   = 1.0 - exp(-refrThick * 3.0);
+				// whatever the reflection doesn't take
+				float flatF  = mix(0.02, 1.0, pow(1.0 - NoVf, 5.0));
+				float transm = 1.0 - mix(flatF, fresnel, 0.5) * (1.0 - float(crestGlowFar));
+				// waterDirectSun is what lit terrain gets before albedo, so 1.0 here is as bright as sunlit grass
+				float sssAmt = lit * body * transm * (float(crestGlowSide) * wide + float(crestGlowSun) * fwd * lowSun);
+				// faint parts go deeper blue-teal, the brightest reach the full colour, a flat colour looked painted on
 				vec3  transmitCol = vec3(crestGlowR, crestGlowG, crestGlowB) / 255.0;
-				color.rgb += transmitCol * waterDirectSun * sssAmt * (0.25 * float(waterSSSStrength)) * (1.0 - fresnel);
+				vec3  glowCol = mix(transmitCol * vec3(0.35, 0.75, 1.25), transmitCol, smoothstep(0.1, 0.9, lit));
+				// weaker in the morning, full reduction from sunrise to about 9am and back to full by noon.
+				// Shifted so sunrise is 0 and sunset is 15000, evenings keep the full glow
+				float dayT    = mod(float(worldTime) + 1500.0, 24000.0);
+				float morning = dayT < 15000.0 ? 1.0 - smoothstep(4500.0, 7500.0, dayT) : 0.0;
+				float timeAmt = mix(1.0, float(crestGlowMorning), morning);
+				color.rgb += glowCol * waterDirectSun * sssAmt * float(waterSSSStrength) * timeAmt;
 			}
 		} else {
 			color.rgb = refractedColor;
