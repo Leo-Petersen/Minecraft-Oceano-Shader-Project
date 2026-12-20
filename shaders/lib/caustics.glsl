@@ -1,32 +1,46 @@
-// Raw caustic pattern from the wave curvature, flat water gives the flat value
-float waterCausticPattern(vec3 worldpos) {
-	vec3 pos = worldpos + cameraPosition;
-	return 2.3488 * mix(1.0, waveCausticIntensity(pos.xz), 0.35);
-}
-
 // Pattern value for flat water: normal (0,0,1) gives 0.8^8 * 14 = 2.3488
 const float waterCausticFlatValue = 2.3488;
 
 // Caustic intensity used by the light shafts
-vec3 waterCaustics(vec3 worldpos, float shadowVisibility){
+vec3 waterCaustics(vec3 worldpos, float shadowVisibility, float depth){
 	vec3 pos = worldpos + cameraPosition;
-	float caustics = dot(waveCausticNormal(pos.xz - pos.y) * 2.0 - 1.0, vec3(1.0));
-	      caustics = clamp(caustics * 0.1 + 0.9, 0.0, 1.0);
-	      caustics = pow(caustics, 8.0) * 14.0;
+	float caustics = waterCausticFlatValue * causticShaft(pos.xz, depth);
 			caustics = mix(1.0, caustics, shadowVisibility);
 			caustics = (caustics * 0.5) + 0.5;
 
 	return vec3(caustics);
+}
+
+// needs shadowcolor1 and distort()!!
+#ifdef CAUSTICS_FLOOR
+// Water depth above a point in blocks
+// remember the water tag (r) and depth (g) shadow.fsh writes to shadowcolor1
+float causticWaterDepth(vec3 playerPos, vec3 sunDir, float viewDepth) {
+    float fallback = viewDepth >= 0.0 ? viewDepth : 1.5;
+    if (sunDir.y < 0.05) return fallback;
+    vec4 sc = shadowProjection * shadowModelView * vec4(playerPos, 1.0);
+    sc.xy  *= distort(sc.xy);
+    sc.z   /= 6.0;
+    vec3 suv = sc.xyz * 0.5 + 0.5;
+    if (any(lessThan(suv.xy, vec2(0.0))) || any(greaterThan(suv.xy, vec2(1.0)))) return fallback;
+    vec2 water = texelFetch(shadowcolor1, ivec2(suv.xy * float(shadowMapResolution)), 0).rg;
+    if (water.r < 0.5) return fallback;
+    float toBlocks = 12.0 / abs(shadowProjection[2][2]);
+    float rayDepth = (suv.z - water.g - 0.00015) * toBlocks; // 0.00015 seems to work best here(?), smaller values give more caustics but also more artifacts
+    return max(rayDepth, 0.0) * sunDir.y;
 }
 
 // Caustic light on surfaces under water
-vec3 waterCausticsLight(vec3 worldpos, float shadowVisibility){
-	float caustics = waterCausticPattern(worldpos) / waterCausticFlatValue;
-			caustics = mix(1.0, caustics, shadowVisibility);
-			caustics = (caustics * 0.5) + 0.5;
-
-	return vec3(caustics);
+// 1 = no caustics
+float waterCausticsFloor(vec3 playerPos, float depth, vec3 sunDir) {
+    float sinI = sqrt(max(1.0 - sunDir.y * sunDir.y, 0.0));
+    float sinT = sinI / 1.333;
+    float cosT = sqrt(1.0 - sinT * sinT);
+    vec2  hz   = sinI > 1e-4 ? sunDir.xz / sinI : vec2(0.0);
+    vec2  surf = playerPos.xz + cameraPosition.xz + hz * (sinT / cosT) * depth;
+    return causticLight(surf, depth, length(playerPos));
 }
+#endif
 
 
 // needs ShadowSpace(), distort() and shadowcolor1, define WATER_REFLECTED_CAUSTICS before including
@@ -116,7 +130,7 @@ vec3 reflectedWaterCaustics(
     // Sample the wave caustic pattern at W
     vec3 wpos = W + cameraPosition;
     // goes through pow 5 below, so only a small variation
-    float caust = 2.3488 * clamp(mix(1.0, waveCausticIntensity(wpos.xz), 0.35), 0.85, 1.2);
+    float caust = 2.3488 * clamp(mix(1.0, causticPatternReflected(wpos.xz), 0.35 * float(causticStrength)), 0.85, 1.2);
 
     // Falloff with height above water
     float distToWater = length(W - worldPos);

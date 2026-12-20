@@ -71,7 +71,9 @@ vec3 getWaterDepthFog(vec3 color, vec3 fragpos, vec3 fragpos2, float iswater, fl
             float endRay = min(path, 16.0);
 
             vec3 rayDir = normalize(fragpos2 - fragpos);
-            float cosTheta = dot(rayDir, lightDir);
+            // both bent by the surface!, from above you never look into the light under water
+            vec3  rayInWater = refract(normalize(mat3(gbufferModelViewInverse) * rayDir), vec3(0.0, 1.0, 0.0), 1.0 / 1.333);
+            float cosTheta   = dot(rayInWater, waterRefractedLightDir(lightDir));
             float viewAngleBoost = max(0.0, cosTheta) * 0.5 + 0.5;
 
             #ifdef TAA
@@ -123,7 +125,7 @@ vec3 getWaterDepthFog(vec3 color, vec3 fragpos, vec3 fragpos2, float iswater, fl
 
                 vec3 causticSamplePos = currentWorldPos + lightDir * (depthHere * invLightY);
                 causticSamplePos.y = surfaceY;
-                vec3 causticValue = waterCaustics(causticSamplePos, 1.0);
+                vec3 causticValue = waterCaustics(causticSamplePos, 1.0, depthHere);
                 float causticIntensity = pow(causticValue.x, 1.5) * 8.0;
                 causticIntensity *= exp(-dist * 0.08);
 
@@ -271,7 +273,7 @@ vec3 getUnderwaterFog(vec3 color, vec3 viewPos, float lightMapSky) {
                 float distToSurface = sampleDepth * invLightDirY;
                 vec3 causticPos = currentWorldPos + lightDir * distToSurface;
                 
-                vec3 causticValue = waterCaustics(causticPos, 1.0);
+                vec3 causticValue = waterCaustics(causticPos, 1.0, sampleDepth);
                 float causticIntensity = pow(causticValue.x, 1.5) * 2.0;
                 causticIntensity *= exp(-sampleDepth * 0.04);
                 

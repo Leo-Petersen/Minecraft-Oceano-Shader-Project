@@ -71,11 +71,9 @@ float volFogDistort(vec2 pos) {
 
 // Underwater Shafts //
 
-float volFogCaustic(vec3 worldPos) {
+float volFogCaustic(vec3 worldPos, float depth) {
     vec3 pos = worldPos + cameraPosition;
-    float c = dot(waveCausticNormal(pos.xz - pos.y) * 2.0 - 1.0, vec3(1.0));
-    c = clamp(c * 0.1 + 0.9, 0.0, 1.0);
-    c = pow(c, 8.0) * 14.0;
+    float c = 2.3488 * causticShaft(pos.xz, depth);
     return c * 0.5 + 0.5;
 }
 
@@ -130,7 +128,7 @@ vec2 volFogMarchWater(vec2 uv, float sceneDepthLinear, float dither) {
         if (sunVis > 0.0) {
             float distToSurface = abs(wp.y - worldB.y) / max(abs(lightDir.y), 1e-3);
             vec3 cp = wp + lightDir * distToSurface; cp.y = worldB.y;
-            float caus = volFogCaustic(cp);
+            float caus = volFogCaustic(cp, abs(wp.y - worldB.y));
             caus *= 0.5 + 0.5 * max(0.0, dot(normalize(wp - cameraPosition), lightDir));
             sunVis *= caus;
         }

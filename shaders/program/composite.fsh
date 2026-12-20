@@ -4,6 +4,7 @@
 
 uniform mat4 gbufferProjection, gbufferProjectionInverse;
 uniform mat4 gbufferModelViewInverse;
+uniform mat4 gbufferModelView;
 
 uniform ivec2 eyeBrightnessSmooth;
 
@@ -16,6 +17,7 @@ uniform sampler2D colortex9;
 uniform sampler2D depthtex0;
 uniform sampler2D depthtex1;
 uniform sampler2DShadow shadowtex1;
+uniform sampler2D shadowcolor1;   // r = water tag, g = its shadow depth (shadow.fsh)
 uniform sampler2D noisetex;
 
 uniform mat4 shadowModelView;
@@ -67,7 +69,8 @@ float rawSkyLightMap = lightMap.t;
 
 float undergroundFix = clamp(mix(max(rawSkyLightMap-2.0/16.0,0.0)*1.14285714286,1.0,clamp((eyeBrightnessSmooth.y/255.0-2.0/16.)*4.0,0.0,1.0)), 0.0, 1.0);
 vec3 viewNormal = normalize(decodeNormal(texture2D(colortex1, texcoord).st));
-vec3 waterNormal = normalize(texture2D(colortex5, texcoord).rgb * 2.0 - 1.0);
+vec4 colortex5Data = texture2D(colortex5, texcoord);
+vec3 waterNormal = normalize(colortex5Data.rgb * 2.0 - 1.0);
 float Diffuse = max(0.0, dot(viewNormal, shadowLightPosition * 0.01)); 
 
 ////#includes////
@@ -85,6 +88,8 @@ vec3 atmAmb = atmAmbFrame;
 #include "/lib/lightCol.glsl"
 #include "/lib/waterShadow.glsl"
 #include "/lib/waterBump.glsl"
+#include "/lib/waterWaves.glsl"
+#define CAUSTICS_FLOOR
 #include "/lib/caustics.glsl"
 #include "/lib/fog.glsl"
 #include "/lib/waterFog.glsl"
@@ -111,6 +116,19 @@ void main() {
 	float iswater = float(material > 0.08 && material < 0.10);
 	float isglass = float(material > 0.10 && material < 0.12 || material > 0.14 && material < 0.16);
 	float isslime = float(material > 0.12 && material < 0.14);
+
+	////Water Waves////
+	// the top of the water gets its wave normal here now, thanks jbritian
+	vec4 waveOut = colortex5Data;
+	if (iswater == 1.0 && waterWaveDeferred(colortex5Data.rgb)) {
+		vec3 worldDirW = normalize(mat3(gbufferModelViewInverse) * viewPos.xyz);
+		float faceUp   = (mat3(gbufferModelViewInverse) * viewNormal).y;
+		vec3  waveNW; float waveH01, waveGlowF;
+		waterWaveNormal(worldPos + cameraPosition, length(viewPos.xyz), worldDirW, faceUp, gl_FragCoord.xy,
+		                waveNW, waveH01, waveGlowF);
+		waterNormal = normalize(mat3(gbufferModelView) * waveNW);
+		waveOut = vec4(waterNormal * 0.5 + 0.5, wavePackHeightGlow(waveH01, waveGlowF));
+	}
 
 	////WaterShadow////
 	float ShadowVisibility = 1.0;
@@ -252,8 +270,13 @@ void main() {
     if (iswater == 1.0 || isEyeInWater == 1) {
         WaterShadowVisibility = shadowSample(worldPos1).r 
                               * transitionFade * Diffuse;
-        vec3 caustics = waterCausticsLight(worldPos1, WaterShadowVisibility);
-        color.rgb *= caustics;
+        if (WaterShadowVisibility > 0.01) {
+            vec3  causticSun = normalize(mat3(gbufferModelViewInverse) * shadowLightPosition);
+            float causticD   = causticWaterDepth(worldPos1, causticSun,
+                                                 (iswater == 1.0 && isEyeInWater == 0) ? worldPos.y - worldPos1.y : -1.0);
+            float caustic    = waterCausticsFloor(worldPos1, causticD, causticSun);
+            color.rgb *= mix(1.0, caustic, WaterShadowVisibility);
+        }
     }
     #endif
 
@@ -292,9 +315,10 @@ void main() {
 		color.rgb = getUnderwaterFog(color.rgb, viewPos.xyz, lightMap.t);
 	}
 
-/* DRAWBUFFERS:0693 */
+/* DRAWBUFFERS:06935 */
 	gl_FragData[0] = vec4(color); //colortex0
 	gl_FragData[1] = vec4(reflectSun, 0.0); //colortex6
 	gl_FragData[2] = vec4(skyBoxCol, 1.0); //colortex9
 	gl_FragData[3] = vec4(ShadowVisibility, 0.0, 0.0, 0.0);   // r = sun visibility on water, for composite3
+	gl_FragData[4] = waveOut;   // colortex5, water normal for composite3
 }

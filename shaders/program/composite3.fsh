@@ -28,7 +28,7 @@ const float 	drynessHalflife 			= 200; //[0 50 100 150 200 250 300 400 500 600 7
 
 /*
 const int colortex1Format = RGBA16;
-const int colortex5Format = RGBA16;
+const int colortex5Format = RGBA32F;   // water normal from composite
 const int colortex6Format = R11F_G11F_B10F;
 */
 
@@ -412,15 +412,20 @@ void main() {
 		float fresnel = pow(1.0 - normalDotEye, 5.0);
 			  fresnel = mix(0.02, 1.0, fresnel);
 
+		// Fresnel at Wave Steepness 1, decides which pixels get SSR and cloud reflections
+		vec3  gateNPar  = viewNormal * dot(waterNormal, viewNormal);
+		vec3  gateN     = normalize(gateNPar + (waterNormal - gateNPar) / max(waveSteepAt(length(viewPos.xyz)), 1.0));
+		float gateFresnel = mix(0.02, 1.0, pow(1.0 - max(dot(gateN, -viewDir), 0.0), 5.0));
+
 		// Cloud reflections
 		vec3 reflSkyClouds = reflectedskyBoxCol;
 		#if defined(VolumetricClouds) && defined(cloudReflections)
 			// fade in over 0.08 to 0.13 instead of switching on at 0.10, that made a ring on the water
-			if (isEyeInWater < 0.9 && fresnel > 0.08) {
+			if (isEyeInWater < 0.9 && gateFresnel > 0.08) {
 				#ifdef vcReflectDomeOn
-				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectDome(reflectedskyBoxCol, reflWorldDir), smoothstep(0.08, 0.13, fresnel));
+				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectDome(reflectedskyBoxCol, reflWorldDir), smoothstep(0.08, 0.13, gateFresnel));
 				#else
-				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectClouds(reflectedskyBoxCol, reflWorldDir, vcDither, atmSunTrue.y), smoothstep(0.08, 0.13, fresnel));
+				reflSkyClouds = mix(reflectedskyBoxCol, vcReflectClouds(reflectedskyBoxCol, reflWorldDir, vcDither, atmSunTrue.y), smoothstep(0.08, 0.13, gateFresnel));
 				#endif
 			}
 		#endif
@@ -435,7 +440,7 @@ void main() {
         // goes by the flat fresnel, the steep waves made it flicker on and off pixel by pixel up close
         // which costs as much as tracing all of them. Faces that reflect a lot still get traced
         float flatFresnel = mix(0.02, 1.0, pow(1.0 - clamp(dot(viewNormal, -normalize(viewPos.xyz)), 0.0, 1.0), 5.0));
-        if (flatFresnel > 0.05 || fresnel > 0.2) {
+        if (flatFresnel > 0.05 || gateFresnel > 0.2) {
             waterreflection = raytrace(reflSky, viewPos.xyz, reflNormalSurf, 6, reflHitUV, reflHitDepth, reflHitViewPos);
         } else {
             waterreflection = vec4(reflSky, 0.0);

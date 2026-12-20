@@ -52,6 +52,10 @@ void main() {
     #endif
 
     vec2 lm = clamp(lmcoord - 1.0 / 32.0, 0.0, 1.0);
+    #ifdef OVERWORLD
+    // DH gives blocks under water basically no sky light.
+    lm.y = max(lm.y, 14.0 / 16.0);
+    #endif
 
     float labSSS = 0.0;
     #ifdef DH_BLOCK_LEAVES

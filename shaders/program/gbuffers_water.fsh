@@ -16,7 +16,6 @@ uniform float darknessLightFactor;
 uniform float far;
 
 uniform int isEyeInWater;
-uniform int frameCounter;
 uniform int heldBlockLightValue;
 uniform int heldBlockLightValue2;
 
@@ -242,82 +241,15 @@ void main() {
 
 	// Water Surface //
 	vec3  waterViewN = viewNormal;
-	float waveHeight01 = 0.5;   // 0 trough, 0.5 calm, 1 crest
-	float waveGlow     = 0.5;   // crest glow facing for composite3, 0.5 = flat
+	bool  waveDeferred = false;
 
 	if (iswater > 0.5) {
 		waveViewDist = dist;
 		vec3 faceWorldN = mat3(gbufferModelViewInverse) * viewNormal;
-		vec3 worldDir   = normalize(mat3(gbufferModelViewInverse) * fragpos);
 
 		if (abs(faceWorldN.y) > 0.5) {
-			// top, or seen from below
-			vec2 sampleXZ = wpos.xz;
-
-			#ifdef ParallaxWater
-			// Parallax occlusion, the water quad is the top of the waves and the ray is marched down
-			// until it goes under the surface, so near crests hide the troughs behind them
-			float pomFade = 1.0 - smoothstep(64.0, 112.0, dist);
-			if (faceWorldN.y > 0.0 && worldDir.y < -0.001 && pomFade > 0.001) {
-				float k     = float(WaterDepth) * pomFade;
-				float hMax  = 2.5 * wavePomSigma * k;
-				float range = 2.0 * hMax;
-				float dy    = min(worldDir.y, -0.12);             // limits travel at grazing angles
-				vec2  dirH  = worldDir.xz / -dy;                  // sideways travel per block of depth
-				// about one step per 30 cm travelled, coarser steps skip crests
-				float travel = range * length(dirH);
-				int   steps = int(clamp(travel / 0.3, 6.0, float(WaterPoints)));
-				// start offset changes every pixel and frame, TAA blends the stepping away
-				float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy + 5.588238 * float(frameCounter % 64), vec2(0.06711056, 0.00583715))));
-
-				float pomMedFade = waveFades(waveViewDist).y;
-				float prevRay  = 0.0;
-				float prevSurf = clamp(wavePomHeight(wpos.xz, pomMedFade) * k, -hMax, hMax) - hMax;
-				vec2  prevXZ   = wpos.xz;
-				vec2  hitXZ    = wpos.xz + dirH * range;
-				for (int i = 1; i <= 64; i++) {
-					if (i > steps) break;
-					float fr   = (float(i) - 1.0 + jitter) / float(steps);
-					float rayY = -range * fr;
-					vec2  cXZ  = wpos.xz + dirH * (range * fr);
-					float surfY = clamp(wavePomHeight(cXZ, pomMedFade) * k, -hMax, hMax) - hMax;
-					if (rayY <= surfY) {
-						// secant between the last two samples
-						float a = prevRay - prevSurf;
-						float b = rayY - surfY;
-						hitXZ = mix(prevXZ, cXZ, clamp(a / max(a - b, 1e-6), 0.0, 1.0));
-						break;
-					}
-					prevRay = rayY; prevSurf = surfY; prevXZ = cXZ;
-				}
-				sampleXZ = hitXZ;
-			}
-			#endif
-
-			vec4 surf  = waveSurface(sampleXZ);
-			vec2 slope = surf.xy;
-
-			#ifdef RainRipples
-			if (rainStrength > 0.01 && dist < 70.0) {
-				float ripFade = 1.0 - smoothstep(24.0, 70.0, dist);
-				slope += rainRippleSlope(sampleXZ, frameTimeCounter, rainStrength * ripFade);
-			}
-			#endif
-
-			vec3 waveN = waveNormalFromSlope(slope * waveSteepAt(dist));
-			if (faceWorldN.y < 0.0) waveN = -waveN;
-			waterViewN = normalize(mat3(gbufferModelView) * waveN);
-
-			// for the depth shading and crest glow in composite3
-			if (faceWorldN.y > 0.0) {
-				waveHeight01 = clamp(surf.z / (8.0 * waveSigma) + 0.5, 0.0, 1.0);
-				// crest glow facing, same spot as the normal so it follows the parallax
-				#ifdef waveSmoothing
-				waveGlow = waveGlowLean(surf, worldDir);
-				#else
-				waveGlow = waveGlowLeanCheap(sampleXZ, worldDir);
-				#endif
-			}
+			// move the waves to be worked out in composite at full precision!
+			waveDeferred = true;
 		} else {
 			// sides of falling and flowing water
 			vec2 slope = waveSurface(wpos.xz - wpos.y).xy;
@@ -329,8 +261,10 @@ void main() {
 	vec4 normalTangentSpace;
 	if (isglass > 0.5 || isice > 0.5 || ishoney > 0.5) {
 		normalTangentSpace = vec4(glassNormal * 0.5 + 0.5, 1.0);
+	} else if (iswater > 0.5 && waveDeferred) {
+		normalTangentSpace = vec4(0.0, 0.0, 0.0, 0.5);   // waves done in composite now
 	} else if (iswater > 0.5) {
-		normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, wavePackHeightGlow(waveHeight01, waveGlow));
+		normalTangentSpace = vec4(waterViewN * 0.5 + 0.5, wavePackHeightGlow(0.5, 0.5));
 	} else {
 		normalTangentSpace = vec4(viewNormal * 0.5 + 0.5, 1.0);
 	}
